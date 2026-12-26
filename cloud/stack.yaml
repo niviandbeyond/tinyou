@@ -155,7 +155,7 @@ Resources:
   Setup:
     Type: AWS::Lambda::Function
     Properties:
-      Description: Puts Tinyou's page online; runs only when the stack changes
+      Description: Puts Tinyou's page online whenever the page in this template changes
       Runtime: nodejs24.x
       Architectures: [arm64]
       Handler: index.handler

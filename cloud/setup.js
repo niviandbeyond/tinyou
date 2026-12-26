@@ -1,3 +1,4 @@
+// Runs only while the stack is made, changed or deleted, by hand or by Git sync.
 // Runs once when the stack is created or updated: makes the notification key and the board's one-time code, and puts the page online.
 const crypto = require('crypto');
 const { SSMClient, GetParameterCommand, PutParameterCommand, DeleteParameterCommand } = require('@aws-sdk/client-ssm');
