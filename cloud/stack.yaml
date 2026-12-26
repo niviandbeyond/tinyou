@@ -1,0 +1,189 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Tinyou. Carries locked messages between the phones and the desk board. Deleting this stack removes everything it made.
+Parameters:
+  BoardCodeNumber:
+    Type: Number
+    Default: 1
+    Description: Leave at 1. Raise it by one only to get a new board code, for example after the board was erased.
+Resources:
+  Mailbox:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: pk, AttributeType: S }, { AttributeName: sk, AttributeType: S }]
+      KeySchema: [{ AttributeName: pk, KeyType: HASH }, { AttributeName: sk, KeyType: RANGE }]
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+      SSESpecification: { SSEEnabled: false }
+  Page:
+    Type: AWS::Amplify::App
+    Properties:
+      Name: !Ref AWS::StackName
+      Platform: WEB
+      CustomHeaders: !Sub
+        - |
+          customHeaders:
+            - pattern: '**/*'
+              headers:
+                - key: Content-Security-Policy
+                  value: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; media-src 'self' blob:; connect-src 'self' ${Api}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+                - key: Strict-Transport-Security
+                  value: 'max-age=31536000'
+                - key: Referrer-Policy
+                  value: 'no-referrer'
+                - key: X-Content-Type-Options
+                  value: 'nosniff'
+                - key: Permissions-Policy
+                  value: 'camera=(self), microphone=(), geolocation=()'
+                - key: Cache-Control
+                  value: 'no-cache'
+        - Api: !Sub 'https://*.lambda-url.${AWS::Region}.on.aws'
+  PageBranch:
+    Type: AWS::Amplify::Branch
+    Properties: { AppId: !GetAtt Page.AppId, BranchName: main, EnableAutoBuild: false, Stage: PRODUCTION }
+  BoardPolicy:
+    Type: AWS::IoT::Policy
+    Properties:
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Action: iot:Connect, Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:client/tinyou-desk' }
+          - { Effect: Allow, Action: iot:Publish, Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/tinyou/desk/up' }
+          - { Effect: Allow, Action: iot:Subscribe, Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/tinyou/desk/down' }
+          - { Effect: Allow, Action: iot:Receive, Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/tinyou/desk/down' }
+  PostLog:
+    Type: AWS::Logs::LogGroup
+    Properties: { RetentionInDays: 14 }
+  SetupLog:
+    Type: AWS::Logs::LogGroup
+    Properties: { RetentionInDays: 14 }
+  PostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }] }
+      Policies:
+        - PolicyName: post
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: [logs:CreateLogStream, logs:PutLogEvents], Resource: !GetAtt PostLog.Arn }
+              - { Effect: Allow, Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query], Resource: !GetAtt Mailbox.Arn }
+              - { Effect: Allow, Action: ssm:GetParameter, Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/push-key' }
+              - { Effect: Allow, Action: iot:Publish, Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/tinyou/desk/down' }
+              - { Effect: Allow, Action: [iot:CreateCertificateFromCsr, iot:DescribeEndpoint], Resource: '*' }
+              - { Effect: Allow, Action: [iot:AttachPolicy, iot:DetachPolicy, iot:UpdateCertificate, iot:DeleteCertificate], Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:cert/*' }
+              - { Effect: Allow, Action: iot:ListTargetsForPolicy, Resource: !GetAtt BoardPolicy.Arn }
+  Post:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Tinyou's post office, the side the phones call
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 15
+      Role: !GetAtt PostRole.Arn
+      LoggingConfig: { LogGroup: !Ref PostLog }
+      Environment:
+        Variables:
+          SIDE: phones
+          TABLE: !Ref Mailbox
+          POLICY: !Ref BoardPolicy
+          PUSH_KEY: !Sub '/${AWS::StackName}/push-key'
+          PAGE: !Sub 'https://main.${Page.DefaultDomain}'
+      Code:
+        ZipFile: |
+          @POST@
+  PostDesk:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Tinyou's post office, the side the board talks to
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 15
+      Role: !GetAtt PostRole.Arn
+      LoggingConfig: { LogGroup: !Ref PostLog }
+      Environment:
+        Variables:
+          SIDE: board
+          TABLE: !Ref Mailbox
+          POLICY: !Ref BoardPolicy
+          PUSH_KEY: !Sub '/${AWS::StackName}/push-key'
+          PAGE: !Sub 'https://main.${Page.DefaultDomain}'
+      Code:
+        ZipFile: |
+          @POST@
+  PostUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt Post.Arn
+      AuthType: NONE
+      Cors: { AllowOrigins: [!Sub 'https://main.${Page.DefaultDomain}'], AllowMethods: [POST], AllowHeaders: [content-type, x-id, x-token], MaxAge: 86400 }
+  PostOpen1:
+    Type: AWS::Lambda::Permission
+    Properties: { FunctionName: !Ref Post, Action: lambda:InvokeFunctionUrl, Principal: '*', FunctionUrlAuthType: NONE }
+  PostOpen2:
+    Type: AWS::Lambda::Permission
+    Properties: { FunctionName: !Ref Post, Action: lambda:InvokeFunction, Principal: '*', InvokedViaFunctionUrl: true }
+  FromBoard:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      TopicRulePayload:
+        Description: What the Tinyou board says goes to the post office
+        AwsIotSqlVersion: '2016-03-23'
+        Sql: SELECT * FROM 'tinyou/desk/up'
+        Actions: [{ Lambda: { FunctionArn: !GetAtt PostDesk.Arn } }]
+  PostFromBoard:
+    Type: AWS::Lambda::Permission
+    Properties: { FunctionName: !Ref PostDesk, Action: lambda:InvokeFunction, Principal: iot.amazonaws.com, SourceAccount: !Ref AWS::AccountId, SourceArn: !GetAtt FromBoard.Arn }
+  SetupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }] }
+      Policies:
+        - PolicyName: setup
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: [logs:CreateLogStream, logs:PutLogEvents], Resource: !GetAtt SetupLog.Arn }
+              - { Effect: Allow, Action: dynamodb:PutItem, Resource: !GetAtt Mailbox.Arn }
+              - { Effect: Allow, Action: [ssm:GetParameter, ssm:PutParameter, ssm:DeleteParameter], Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/push-key' }
+              - { Effect: Allow, Action: [amplify:CreateDeployment, amplify:StartDeployment, amplify:GetJob], Resource: !Sub '${Page.Arn}/*' }
+              - { Effect: Allow, Action: [iot:DetachPolicy, iot:UpdateCertificate, iot:DeleteCertificate], Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:cert/*' }
+              - { Effect: Allow, Action: iot:ListTargetsForPolicy, Resource: !GetAtt BoardPolicy.Arn }
+  Setup:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Puts Tinyou's page online; runs only when the stack changes
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 300
+      Role: !GetAtt SetupRole.Arn
+      LoggingConfig: { LogGroup: !Ref SetupLog }
+      Environment:
+        Variables:
+          TABLE: !Ref Mailbox
+          POLICY: !Ref BoardPolicy
+          PUSH_KEY: !Sub '/${AWS::StackName}/push-key'
+          APP: !GetAtt Page.AppId
+          API: !GetAtt PostUrl.FunctionUrl
+      Code:
+        ZipFile: |
+          @SETUP@
+  PageOnline:
+    Type: Custom::Page
+    DependsOn: PageBranch
+    Properties: { ServiceToken: !GetAtt Setup.Arn, ServiceTimeout: 330, Kind: page, Version: '@VERSION@' }
+  BoardCode:
+    Type: Custom::Code
+    Properties: { ServiceToken: !GetAtt Setup.Arn, ServiceTimeout: 60, Kind: code, Number: !Ref BoardCodeNumber }
+Outputs:
+  Page:
+    Description: Tinyou's page, to open on the phone
+    Value: !Sub 'https://main.${Page.DefaultDomain}'
+  BoardCode:
+    Description: Paste this into the board's settings. It works once.
+    Value: !GetAtt BoardCode.Code

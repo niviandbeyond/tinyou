@@ -1,0 +1,16 @@
+{
+  "note": [
+    "Festivals and public holidays. This is a small sample. Put your own list in mine/festivals.json and run build.sh. Days can also be moved or left out later on the phone, without loading the board again.",
+    "The day: 'day' is month and day, the same every year. 'rule' is worked out for each year: 'sep mon 1' is the first Monday in September, 'may mon last -3' the Friday before the last Monday in May, 'easter -2' Good Friday. 'years' lists a day for each year, without gaps, for festivals that follow the moon.",
+    "'wish' makes the figure celebrate the day and announce it the evening before. Without it the day only stands in the calendar. 'short' is a shorter name for that announcement. A festival draws its own picture if puppet.py or mine/festivals.py has one, else its emoji.",
+    "'off' marks a public holiday: the figure does not go to work. 'extra' gives one more day off when the holiday is on a weekend: 'monday' or '+2' days.",
+    "'under' at the top is a second line for wishes, for example in another script, shown for festivals that have 'under': true. 'font' is a font file for it."
+  ],
+  "festivals": [
+    {"id": "newyear", "name": "New Year", "icon": "🎆", "wish": "Happy\nNew Year!", "day": "0101", "off": true, "extra": "monday"},
+    {"id": "valentine", "name": "Valentine's Day", "short": "Valentine's", "icon": "🌹", "wish": "Happy\nValentine's!", "day": "0214"},
+    {"id": "eastermon", "name": "Easter Monday", "icon": "🐣", "rule": "easter +1", "off": true},
+    {"id": "diwali", "name": "Diwali", "icon": "🪔", "wish": "Happy\nDiwali!", "years": {"2027": "1029", "2028": "1017"}},
+    {"id": "christmas", "name": "Christmas", "icon": "🎄", "wish": "Merry\nChristmas!", "day": "1225", "off": true, "extra": "+2"}
+  ]
+}

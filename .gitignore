@@ -1,0 +1,31 @@
+# Yours alone: pictures of people, their words, dates and settings
+/mine/
+private.h*
+
+# Made by pictures/build.sh. They hold the pictures and words of whoever built them, so they stay out.
+/board/Tinyou/assets.c
+/board/Tinyou/assets.h
+/board/Tinyou/page.h
+/board/Tinyou/talk.h
+/board/Tinyou/festivals.h
+*.bin
+*.elf
+*.map
+*.rgb
+*.yaml
+!/cloud/stack.yaml
+!/.github/**/*.yaml
+/cloud/page/words.js
+/cloud/page/qr.js
+/cloud/page/config.js
+
+# Keys and passwords never belong here
+*.pem
+*.key
+*.crt
+*.csr
+.env*
+
+node_modules/
+__pycache__/
+build/

@@ -1,0 +1,581 @@
+// Tinyou: a tiny figure who lives in a little room on your desk.
+// Board: see BOARD in config.h. Needs only the ESP32 Arduino core 3.x, no other libraries.
+#include <memory>
+#include <Preferences.h>
+#include <WiFi.h>
+#include "qrcode.h"
+#include "assets.h"
+#include "config.h"
+#include "festivals.h"
+#include "font.h"
+#include "page.h"
+#include "src/tinypeople/Away.h"
+#include "src/tinypeople/Diary.h"
+#include "src/tinypeople/Home.h"
+#include "src/tinypeople/Log.h"
+#include "src/tinypeople/Menu.h"
+#include "src/tinypeople/Meter.h"
+#include "src/tinypeople/Phones.h"
+#include "src/tinypeople/Plan.h"
+#include "src/tinypeople/Player.h"
+#include "src/tinypeople/Screen.h"
+#include "src/tinypeople/Talk.h"
+#include "src/tinypeople/Touch.h"
+#include "src/tinypeople/TouchMap.h"
+
+enum class View { People, Pages, Setup, Aim, Join, Open, Added, Forgotten };
+
+static const uint32_t CARD_MS = 180000;        // an unused pairing card closes by itself
+
+static Screen screen(BOARD);
+static Player player(CHARACTER), badge(CHARACTER);
+static Brain brain(CHARACTER, ACTIONS, sizeof ACTIONS / sizeof ACTIONS[0]);
+static Touch touch(BOARD);
+static Talk talk(TALK);
+static TouchMap touchMap;
+static int hour = -1;                          // of the day, -1 = not known
+static uint32_t clockNow = 0;                 // local seconds, 0 = not known
+static Preferences store;
+static Plan plan(FESTIVALS, sizeof FESTIVALS / sizeof FESTIVALS[0]);
+static Log history;
+static Diary diary;
+static const MenuLists LISTS = { TALK_HER, ACTIONS, sizeof ACTIONS / sizeof ACTIONS[0], TALK };
+static Menu* menu;                             // too big for the ESP32's fixed memory
+static uint16_t ticked = 0;                    // reminders done today
+static View view = View::People;
+static uint32_t viewAt = 0;
+static int phonesAtStart = 0, light = 0;
+static bool tapped = false;
+
+static void card(const char* name) {
+  int clip = CHARACTER.find(name);
+  if (clip < 0) return;
+  player.redrawAll();
+  player.show(clip, 0, screen);
+  screen.flush();
+  player.redrawAll();
+}
+
+static const int AIM[3][2] = { { 30, 208 }, { 290, 208 }, { 290, 32 } };
+
+static void aim(int target) {                         // card-aim with a target in one corner
+  Player::Top t = { CHARACTER.find("say-aim"), AIM[target][0], AIM[target][1] };
+  player.setTop(&t, 1);
+  card("card-aim");
+  player.setTop(nullptr, 0);
+}
+
+static int qrLeft, qrTop, qrRoom;
+static void drawQr(esp_qrcode_handle_t qr) {          // on a white square
+  int n = esp_qrcode_get_size(qr), dot = qrRoom / (n + 4), start = (qrRoom - n * dot) / 2;
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++)
+      if (esp_qrcode_get_module(qr, x, y)) screen.fill(qrLeft + start + x * dot, qrTop + start + y * dot, dot, dot, 0);
+}
+
+static void qr(const String& text, int left = 132, int top = 32, int room = 176) {        // at first the place on the join and open cards
+  qrLeft = left;
+  qrTop = top;
+  qrRoom = room;
+  esp_qrcode_config_t c = ESP_QRCODE_CONFIG_DEFAULT();
+  c.display_func = drawQr;
+  esp_qrcode_generate(&c, text.c_str());
+}
+
+static void go(View v, uint32_t now) {
+  if (view == View::Open && v != View::Open) Phones::closePairing();
+  view = v;
+  player.setTop(nullptr, 0);
+  viewAt = now;
+  if (v != View::Pages) { menu->forgetTyped(); Away::closePairing(); }
+  switch (v) {
+    case View::People: player.redrawAll(); break;
+    case View::Pages: menu->open(now); break;
+    case View::Setup: card("card-setup"); break;
+    case View::Aim: aim(0); break;
+    case View::Join: phonesAtStart = Phones::connected(); card("card-join"); qr(Phones::wifiCode()); break;
+    case View::Open: card("card-open"); qr(Phones::openPairing()); break;
+    case View::Added: card("card-added"); break;
+    case View::Forgotten: card("card-forgotten"); break;
+  }
+}
+
+// BOOT: short press = play BOOT_ACTION, 1 s = add a phone, 4 s = screen setup, 10 s = forget every phone.
+// On the setup screen: short press = next colour option, 1 s = turn the picture over.
+static void bootButton(uint32_t now) {
+  static bool was = false;
+  static uint32_t at = 0;
+  bool is = digitalRead(BOARD.button) == LOW;
+  if (is && !was) at = now;
+  if (!is && was && now - at > 30) {
+    uint32_t held = now - at;
+    if (held > 10000) {
+      Phones::forgetAll();
+      Away::leave();
+      go(View::Forgotten, now);
+    } else if (view == View::Setup) {
+      int look = screen.look();
+      screen.setLook(held > 1000 ? look ^ 8 : (look & 8) | ((look + 1) & 7));
+      go(View::Setup, now);
+    } else if (held > 4000) {
+      go(View::Setup, now);
+    } else if (view != View::People) {
+      go(View::People, now);
+    } else if (held > 1000) {
+      go(View::Join, now);
+    } else {
+      brain.actNow(BOOT_ACTION, now);
+    }
+  }
+  was = is;
+}
+
+static void cards(uint32_t now) {
+  bool late = now - viewAt > CARD_MS;
+  switch (view) {
+    case View::Setup:
+      if (tapped) { store.putInt("look", screen.look()); go(View::Aim, now); }
+      break;
+    case View::Aim: {
+      static int raw[3][2], done = 0;
+      static uint32_t began = 0;
+      if (began != viewAt) { began = viewAt; done = 0; }
+      if (late) { go(View::People, now); break; }            // tried again at the next start
+      if (!tapped && !touch.let()) break;
+      raw[done][0] = touch.rawX();
+      raw[done][1] = touch.rawY();
+      if (++done < 3) { aim(done); break; }
+      done = 0;
+      if (!touchMap.learn(raw, AIM)) { Serial.println("Those three taps do not fit, once more"); aim(0); break; }
+      store.putBytes("touch", &touchMap, sizeof touchMap);
+      brain.begin(now);
+      light = 0;
+      screen.light(0);
+      go(View::People, now);
+      break;
+    }
+    case View::Join:
+      if (tapped || Phones::connected() > phonesAtStart) go(View::Open, now);
+      else if (late) go(View::People, now);
+      break;
+    case View::Open:
+      if (Phones::takePaired()) { Phones::closePairing(); go(View::Added, now); }
+      else if (tapped || late) go(View::People, now);
+      break;
+    case View::Added:
+      if (now - viewAt > 2500) { brain.act("wave", now); go(View::People, now); }
+      break;
+    case View::Forgotten:
+      if (now - viewAt > 3000) ESP.restart();
+      break;
+    case View::People: case View::Pages: break;
+  }
+  delay(2);
+}
+
+static void loadPlan() {
+  String s = store.getString("plan", "");
+  if (!plan.read(s.c_str())) plan.read(FIRST_PLAN);
+  std::unique_ptr<char[]> text(new char[Plan::TEXT]);
+  if (plan.write(text.get(), Plan::TEXT)) Phones::showPlan(text.get());
+}
+
+static void showFestivals(int64_t local) {
+  static const int ROOM = 3000;
+  std::unique_ptr<char[]> text(new char[ROOM]);
+  if (plan.festivals(local, text.get(), ROOM)) Phones::showFestivals(text.get());
+}
+
+static uint32_t tickedDay = 0;                         // the day that `ticked` belongs to, 0 = not known yet
+static void tick(uint16_t done) {
+  ticked = done;
+  store.putUShort("ticks", done);
+  store.putUInt("tickday", tickedDay);
+}
+
+// Local time comes from the internet over the home Wi-Fi. Without that it comes from a phone, and runs on the board's own clock until the power goes off.
+static void followDay(uint32_t now) {
+  static uint32_t waitingAt = 0, checked = 0;
+  static int64_t base = 0;                             // local seconds when the board started, 0 = not known
+  static int64_t lastMinute = -1;
+  static char waiting[16] = "";
+  uint32_t t;
+  int64_t up = esp_timer_get_time() / 1000000;
+  if (Phones::takeClock(t)) { base = (int64_t)t - up; }
+  String changed;
+  if (Phones::takePlan(changed) && plan.read(changed.c_str())) { store.putString("plan", changed); loadPlan(); tick(0); if (clockNow) showFestivals(clockNow); }
+  if (now - checked < 500) return;
+  checked = now;
+  int64_t local;
+  if (!Home::localTime(local)) { if (!base) return; local = base + up; }
+  int64_t minute = local / 60;
+  hour = minute / 60 % 24;
+  clockNow = local;
+  brain.setDay(plan.dayAt(local), now);
+  if (local / 86400 != tickedDay) { showFestivals(local); tickedDay = local / 86400; if (store.getUInt("tickday", 0) == tickedDay) ticked = store.getUShort("ticks", 0); else tick(0); }
+  if (minute != lastMinute) {
+    if (minute == lastMinute + 1) diary.minute(local);
+    const char* due = minute == lastMinute + 1 ? plan.dueAt(local, ticked) : nullptr;     // not after the clock was set
+    if (due) { strlcpy(waiting, due, sizeof waiting); waitingAt = now; }
+    lastMinute = minute;
+  }
+  if (view == View::People && *waiting && (brain.remind(waiting, now) || now - waitingAt > 300000)) *waiting = 0;       // tries for 5 minutes
+}
+
+// Missed messages and the history survive a power cut. Writing stops both processors for a moment, so it waits until she stands still.
+static uint32_t newsAt = 0;                            // when something changed that is not written down yet, 0 = nothing
+static bool typedNew = false;                          // and there are typed words among it
+static void keepLater(uint32_t now) {
+  if (!newsAt || (now - newsAt < 5000 && !(view == View::People && brain.resting() && now - newsAt > 300))) return;
+  newsAt = 0;
+  char s[128] = "";
+  for (int i = 0; i < brain.missed(); i++) { strlcat(s, brain.missedId(i), sizeof s); strlcat(s, ",", sizeof s); }
+  store.putString("missed", s);
+  store.putBytes("history", history.data(), history.size());
+  if (typedNew) { typedNew = false; store.putBytes("typed", history.typed(), Log::TYPED); }
+}
+
+static void loadMissed() {
+  String s = store.getString("missed", "");
+  for (int at = 0, end; (end = s.indexOf(',', at)) >= 0; at = end + 1) brain.keep(s.substring(at, end).c_str());
+}
+
+// The heart in the corner. It shows only while nothing else moves there.
+static void showBadge(bool fresh) {
+  static int shown = 0, clip = CHARACTER.find("badge");
+  int want = brain.resting() ? min(brain.missed(), CHARACTER.clips[clip].count + 0) : 0;
+  if (clip < 0 || !want || (want == shown && !fresh)) { if (!want) shown = 0; return; }
+  shown = want;
+  badge.leaveAlone();
+  badge.show(clip, want - 1, screen);
+}
+
+static void note(const char* id, bool mine, uint32_t at, const char* text = nullptr) {
+  history.add(id, at, mine, text);
+  newsAt = millis() | 1;
+  typedNew |= text && *text;
+}
+
+static void say(const TalkReply& r, uint32_t now) {
+  Phones::said(r.id, clockNow);
+  Away::said(r.id);
+  note(r.id, true, clockNow);
+  brain.setLow(false, now);
+  brain.react(r.does, now);
+}
+
+// A touch goes to the buttons first, then to the figure.
+static void touched(uint32_t now) {
+  int x = 0, y = 0;
+  if (touchMap.ready()) touchMap.find(touch.rawX(), touch.rawY(), x, y);
+  if (touchMap.ready() && tapped && talk.onMenu(x, y)) return go(View::Pages, now);
+  bool button = touchMap.ready() && talk.over(x, y);
+  brain.rub(touch.rubbing() && !button, now);
+  if (!(tapped || (button && touch.let()))) return;
+  if (!button || (brain.missed() && !talk.answering())) { brain.tap(now); return; }       // missed messages come first
+  bool answering = talk.answering();
+  const TalkReply* sent;
+  talk.tap(x, y, now, sent);
+  if (answering) brain.answered(now);
+  if (!sent) return;
+  say(*sent, now);
+}
+
+// Shows the buttons that fit now. true = they changed, so everything is drawn again.
+static bool buttons(uint32_t now) {
+  static uint32_t heard = 0, look = 0, since = ~0u;      // since = the visit to the room these buttons were made for
+  if (brain.shown() != heard) {
+    heard = brain.shown();
+    if (brain.speaking()) { const TalkAfter* a = talk.heard(brain.speaking(), now); brain.setLow(a && a->low, now); }
+  }
+  talk.update(now, touchMap.ready() && brain.resting() && !brain.asleep(), hour);
+  if (talk.look() == look && since == viewAt) return false;
+  since = viewAt;
+  look = talk.look();
+  Talk::Piece p[Talk::PIECES];
+  Player::Top top[Talk::PIECES];
+  int n = talk.pieces(p);
+  for (int i = 0; i < n; i++) { char name[24]; snprintf(name, sizeof name, "say-%s", p[i].clip); top[i] = { CHARACTER.find(name), p[i].x, p[i].y }; }
+  if (!player.setTop(top, n)) Serial.println("No room for the buttons");
+  player.redrawAll();
+  return true;
+}
+
+static int notes = 0;                                  // typed messages that came since somebody last read them
+static bool receive(uint32_t now) {                    // an unknown action does nothing
+  static Message m;
+  static uint32_t at = 0;
+  static bool holding = false;                         // one that waits because she still has three to play
+  bool any = false;
+  for (;;) {
+    int64_t sent;
+    if (!holding) {
+      if (Phones::take(m)) at = clockNow;
+      else if (Away::take(m, sent)) at = clockNow ? sent + (clockNow - time(nullptr)) : 0;
+      else return any;
+    }
+    Brain::Answer a = brain.act(m.action, now);
+    holding = a == Brain::Busy;
+    if (holding) return any;
+    if (a == Brain::Ok) {
+      note(m.action, false, at, m.text);
+      notes += m.text[0] != 0;
+      any = true;
+    }
+  }
+}
+
+// Typed words go to her phones, on the hotspot and anywhere.
+static void write(const char* words, uint32_t now) {
+  Phones::said("text", clockNow, words);
+  Away::said("text", words);
+  note("text", true, clockNow, words);
+  brain.answered(now);
+  brain.setLow(false, now);
+  brain.react(CHARACTER.find("forme") >= 0 ? "forme" : "wave", now);
+}
+
+static void tell() {
+  static int missed = brain.missed();
+  if (missed != brain.missed()) { missed = brain.missed(); newsAt = millis() | 1; }
+  Phones::publish({ brain.asleep(), brain.knocking(), brain.taps(), brain.answers(), brain.missed(), brain.working() });
+}
+
+static void keepDiary() { store.putBytes("diary", diary.data(), diary.size()); if (!diary.size()) store.remove("diary"); }
+
+// What she does for a reminder: the clip with the same picture, else a wave.
+static const char* greeting(const char* words) {
+  for (auto& a : ACTIONS) if (!strncmp(a.emoji, words, strcspn(words, " "))) return a.id;
+  return "wave";
+}
+
+// The menu. She waits behind it, and comes back for a new message unless something is being typed.
+static void pages(uint32_t now) {
+  Menu::Facts& f = menu->facts;
+  static String keyCode;
+  if (keyCode.length() && menu->page() != Menu::KeyCode) { keyCode = ""; Away::closePairing(); }
+  if (Away::takePaired()) return go(View::Added, now);
+  if (receive(now) && !menu->busy()) return go(View::People, now);
+  if (menu->idle(now)) return go(View::People, now);
+  followDay(now);
+  tell();
+  static uint32_t checked = 0;
+  if (now - checked > 300 || viewAt == now) {
+    checked = now;
+    Menu::Net net = (Menu::Net)Home::state();
+    String name = Home::name();
+    bool other = f.now / 60 != clockNow / 60 || f.fresh != brain.missed() || f.phones != Phones::count() || f.done != ticked || f.net != net || name != f.netName || f.away != (Menu::Reach)Away::state() || f.awayPhones != Away::count();
+    f.now = clockNow;
+    f.fresh = brain.missed();
+    f.phones = Phones::count();
+    f.done = ticked;
+    f.net = net;
+    f.netReason = Home::reason();
+    f.netSignal = Home::signal();
+    f.away = (Menu::Reach)Away::state();
+    f.awayPhones = Away::count();
+    strlcpy(f.netName, name.c_str(), sizeof f.netName);
+    if (menu->page() == Menu::Wifi && f.near < 0) { f.near = Home::nearby(f.nearName, Menu::NEAR); other |= f.near >= 0; }
+    if (other && !menu->typing() && menu->page() != Menu::PageCode && menu->page() != Menu::KeyCode) menu->changed();
+  }
+  if (tapped || touch.let()) {
+    int x, y;
+    touchMap.find(touch.rawX(), touch.rawY(), x, y);
+    menu->tap(x, y, now);
+  }
+  Menu::Wish w = menu->take();
+  switch (w.what) {
+    case Menu::Close: return go(View::People, now);
+    case Menu::Say: go(View::People, now); if (!brain.resting() || brain.asleep()) brain.react("idle", now); talk.offer(now); return;
+    case Menu::Play: go(View::People, now); brain.actNow(w.id, now); return;
+    case Menu::Reply:
+      brain.answered(now);
+      for (auto& r : TALK_REPLIES) if (!strcmp(r.id, w.id)) { talk.close(); say(r, now); break; }
+      return go(View::People, now);
+    case Menu::Send: write(menu->words(), now); return go(View::People, now);
+    case Menu::Keep: {
+      bool ok = diary.set(w.number, menu->entry(), clockNow / 86400);
+      if (ok) keepDiary();
+      menu->saved(ok);
+      break;
+    }
+    case Menu::Drop: diary.remove(w.number); keepDiary(); menu->changed(); break;
+    case Menu::Done: diary.done(w.number, clockNow / 86400); keepDiary(); return go(View::People, now);
+    case Menu::Later: diary.later(w.number, clockNow, 10); return go(View::People, now);
+    case Menu::Tick: tick(ticked ^ 1 << w.number); f.done = ticked; menu->changed(); break;
+    case Menu::Join: Home::join(menu->network(), menu->password()); menu->open(now, Menu::Wifi); viewAt = now; break;
+    case Menu::Leave: Home::leave(); break;
+    case Menu::Look: f.near = -1; break;
+    case Menu::AddPhone: return go(View::Join, now);
+    case Menu::Aim: return go(View::Aim, now);
+    case Menu::NewKey: keyCode = Away::openPairing(); break;
+    case Menu::DropPhone: Away::remove(w.number); break;
+    case Menu::Nothing: break;
+  }
+  uint32_t began = micros();
+  screen.wireUs();
+  if (menu->draw(screen)) {
+    screen.flush();
+    Meter::picture(micros() - began, screen.wireUs(), 0);
+    if (menu->page() == Menu::PageCode || menu->page() == Menu::KeyCode) qr(menu->page() == Menu::KeyCode ? keyCode : Away::page(), Menu::CODE_X, Menu::CODE_Y, Menu::CODE);
+    if (!menu->fits()) Serial.println("This page is too full");
+  }
+  delay(2);
+}
+
+static void people(uint32_t now) {
+  static int shownClip = -1, shownFrame = -1, shownMissed = 0;
+  touched(now);
+  if (view != View::People) return;
+  receive(now);
+  followDay(now);
+  brain.update(now);
+  static bool reading = false;                         // she just said that there is a note: it opens when she is done
+  if (brain.speaking() && !strcmp(brain.speaking(), "text")) reading = true;
+  else if (reading && brain.resting()) {
+    reading = false;
+    go(View::Pages, now);
+    if (notes > 1) menu->open(now, Menu::Messages); else menu->openNewest(now, "text");
+    return;
+  }
+  static int told = -1;                                // the reminder that she waved for; its page opens when she is done
+  int due = diary.waiting();
+  if (due < 0) told = -1;
+  else if (told == due && (brain.resting() || now - viewAt > 8000)) { told = -1; go(View::Pages, now); menu->openDue(now, due); return; }
+  else if (told != due && brain.shown() && (brain.resting() || brain.asleep())) { told = due; brain.actNow(greeting(diary.entry(due).text), now); viewAt = now; }
+  bool changed = buttons(now);
+  tell();
+  if (brain.clip() == shownClip && brain.missed() == shownMissed && brain.frame() == shownFrame && !changed) { delay(2); return; }
+  bool fresh = brain.clip() != shownClip || changed;
+  int skipped = fresh ? 0 : max(brain.frame() - shownFrame - 1, 0);
+  uint32_t began = micros();
+  screen.wireUs();
+  if (fresh && shownMissed) player.redrawAll();        // takes the heart away
+  shownMissed = brain.missed();
+  shownClip = brain.clip();
+  shownFrame = brain.frame();
+  if (!player.show(shownClip, shownFrame, screen)) Serial.printf("picture %d/%d is damaged\n", shownClip, shownFrame);
+  showBadge(fresh);
+  screen.flush();
+  Meter::picture(micros() - began, screen.wireUs(), skipped);
+}
+
+static void backlight(uint32_t now) {
+  static uint32_t at = 0;
+  if (now - at < 12) return;
+  at = now;
+  int want = view == View::People && brain.asleep() ? BRIGHT_ASLEEP : BRIGHT_AWAKE;
+  if (light == want) return;
+  light += constrain(want - light, -3, view == View::People && brain.arriving() ? 2 : 12);
+  screen.light(light);
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(BOARD.button, INPUT_PULLUP);
+  for (int p : BOARD.keepHigh) if (p >= 0) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }
+  store.begin("people", false);
+  menu = new Menu(CHARACTER, FONTS, LISTS, plan, history, diary);
+  static uint8_t pages[sizeof(Diary::Entry) * Diary::KEEP];
+  size_t written = store.getBytesLength("diary");
+  if (written && written <= sizeof pages) { store.getBytes("diary", pages, written); diary.load(pages, written); }
+  static uint8_t kept[sizeof(Log::Entry) * Log::KEEP];
+  size_t size = store.getBytesLength("history");
+  if (size && size <= sizeof kept) {
+    store.getBytes("history", kept, size);
+    char* typed = store.getBytesLength("typed") == Log::TYPED ? (char*)malloc(Log::TYPED) : nullptr;
+    if (typed) store.getBytes("typed", typed, Log::TYPED);
+    history.load(kept, size, typed);
+    free(typed);
+  }
+  int look = store.getInt("look", -1);
+  screen.begin(look);
+  touch.begin();
+  if (store.getBytesLength("touch") == sizeof touchMap) store.getBytes("touch", &touchMap, sizeof touchMap);
+  Phones::Setup s;
+  s.wifiName = WIFI_NAME;
+  s.page = PAGE;
+  s.pageSize = sizeof PAGE;
+  s.actions = ACTIONS;
+  s.actionCount = brain.actionCount();
+  s.pairMs = CARD_MS;
+  s.timezone = TIMEZONE;
+  Away::begin(TALK_HIM, TALK_HER);
+  Phones::begin(s);
+  if (!brain.ready()) Serial.println("The character pack is missing a clip");
+  uint32_t now = millis();
+  loadMissed();
+  loadPlan();
+  brain.begin(now);
+  go(look < 0 ? View::Setup : touchMap.ready() ? View::People : View::Aim, now);
+  Serial.printf(PRODUCT_NAME " | screen %s, option %d | %d phones | free memory %u\n", screen.chip(), screen.look(), Phones::count() + Away::count(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
+  vTaskPrioritySet(nullptr, 6);          // this task draws and feels, on processor 1. The internet has processor 0; its AWS task may use both, so it must rank below this one
+  enableLoopWDT();                       // restarts the board if the drawing ever hangs for 5 seconds
+}
+
+// Every picture once, as fast as possible.
+static void drawAll() {
+  uint32_t n = 0, wire = 0, worst = 0, began = micros();
+  const char* where = "";
+  screen.wireUs();
+  for (int c = 0; c < CHARACTER.clipCount; c++) {
+    bool again = CHARACTER.clips[c].count <= 10;        // signs and cards; and clips that differ only in their sign
+    for (int k = 0; k < c; k++) again |= CHARACTER.clips[k].first == CHARACTER.clips[c].first;
+    if (again) continue;
+    for (int f = 0; f < CHARACTER.clips[c].count; f++) {
+      uint32_t t = micros();
+      if (!player.show(c, f, screen)) Serial.printf("picture %d/%d is damaged\n", c, f);
+      screen.flush();
+      feedLoopWDT();                                   // this takes longer than the watchdog waits
+      t = micros() - t;
+      wire += screen.wireUs();
+      n++;
+      if (t > worst) { worst = t; where = CHARACTER.clips[c].name; }
+    }
+    Serial.printf("%s ", CHARACTER.clips[c].name);
+    delay(1);
+    feedLoopWDT();
+  }
+  Serial.printf("[meter] all %lu pictures: %.2f ms each, of which the screen wires %.2f, worst %.1f in %s\n", n, (micros() - began) / 1000.0 / n, wire / 1000.0 / n, worst / 1000.0, where);
+}
+
+// A board code from AWS can also come over the USB cable, as a line: !join CODE. Then nobody has to carry it to a phone.
+// Everything from the cable is read here, so no letter of a code can go missing. Gives the last letter outside such a line, or 0.
+static char cable(uint32_t now) {
+  char letter = 0;
+  static char line[140];
+  static size_t n = 0;
+  static uint32_t at = 0;
+  if (n && now - at > 2000) n = 0;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (!n && c != '!') { if (c > ' ') letter = c; continue; }
+    at = now;
+    if (c != '\n' && c != '\r') { if (n < sizeof line - 1) line[n++] = c; continue; }
+    line[n] = 0;
+    n = 0;
+    if (!strncmp(line, "!join ", 6)) Serial.println(Away::join(line + 6) ? "[aws] a code came over the cable" : "[aws] that is not a board code");
+    memset(line, 0, sizeof line);
+  }
+  static int told = -1;
+  static const char* const WORDS[] = { "off", "waiting for Wi-Fi", "joining", "connecting", "connected", "that code did not work", "joining did not work" };
+  if (Away::state() != told) { told = Away::state(); Serial.printf("[aws] %s, free memory %u, largest piece %u\n", WORDS[told], (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)); }
+  return letter;
+}
+
+void loop() {
+  uint32_t now = millis();
+  tapped = touch.tapped(now);
+  if (tapped && view == View::Pages) notes = 0;
+  if (tapped) Meter::tapped();
+  char letter = cable(now);
+  Meter::round(now, letter);
+  switch (letter) {
+    case 'b': drawAll(); go(View::People, now); break;
+    case 'w': WiFi.disconnect(); break;
+  }
+  bootButton(now);
+  if (view == View::People) people(now); else if (view == View::Pages) pages(now); else cards(now);
+  backlight(now);
+  keepLater(now);
+}
