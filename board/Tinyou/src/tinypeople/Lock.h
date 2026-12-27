@@ -24,6 +24,7 @@ bool fresh(const Phone& p, uint64_t n);                  // not seen before
 void mark(Phone& p, uint64_t n);
 // What everybody who was added may read: the calendar. One key for all, which the board makes and gives to each of them, locked.
 void keyText(const uint8_t key[32], char out[BADGE]);
+bool keyFrom(const char* text, uint8_t key[32]);         // the way back; false = that is no key
 bool sealShared(const uint8_t key[32], const char* id, uint64_t v, const uint8_t nonce[12], const char* words, char* out, size_t room);
 bool openShared(const uint8_t key[32], const char* id, uint64_t v, const char* locked, char* words, size_t room);
 uint64_t next(Phone& p, uint64_t now);                   // a number that was never used

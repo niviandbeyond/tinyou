@@ -58,6 +58,7 @@ inline QueueHandle_t xQueueCreate(size_t room, size_t size) { auto* q = new Queu
 inline int uxQueueSpacesAvailable(QueueHandle_t q) { std::lock_guard<std::mutex> g(q->m); return (int)(q->room - q->q.size()); }
 inline int uxQueueMessagesWaiting(QueueHandle_t q) { std::lock_guard<std::mutex> g(q->m); return (int)q->q.size(); }
 inline int xQueueSend(QueueHandle_t q, const void* p, int) { std::lock_guard<std::mutex> g(q->m); if (q->q.size() >= q->room) return 0; q->q.emplace_back((const char*)p, q->size); return 1; }
+inline int xQueueOverwrite(QueueHandle_t q, const void* p) { std::lock_guard<std::mutex> g(q->m); q->q.clear(); q->q.emplace_back((const char*)p, q->size); return 1; }
 inline int xQueueReceive(QueueHandle_t q, void* p, int) { std::lock_guard<std::mutex> g(q->m); if (q->q.empty()) return 0; memcpy(p, q->q.front().data(), q->size); q->q.pop_front(); return pdTRUE; }
 #define pdMS_TO_TICKS(x) (x)
 inline void vTaskDelay(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }

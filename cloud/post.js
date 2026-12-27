@@ -70,6 +70,48 @@ async function keepEntry({ id, v, c, old }, board) {                            
 }
 const entry = i => ({ t: 'cal', id: i.sk, v: i.v, s: 0, c: i.c });             // as it happens. s = how far the board has read, so only the answers to cal? move it
 
+// ---- her music. Her phone signs in to Spotify and leaves that here, locked with a key that only the board has. It comes with each question, opens the sign-in for that moment, and is never stored or logged ----
+const NOW = { pk: 'meta', sk: 'song' }, song = () => get(NOW.pk, NOW.sk);
+const okSong = v => typeof v === 'string' && v.length <= 3000 && /^[\w-]{40,}$/.test(v), with_ = (id, v) => Buffer.from(`tinyou|cal|${id}|${v}`);      // the same lock as the calendar, with another key
+function lockWith(k, id, v, words) { const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', k, iv); c.setAAD(with_(id, v)); return Buffer.concat([iv, c.update(words), c.final(), c.getAuthTag()]).toString('base64url'); }
+function openWith(k, id, v, text) { const b = Buffer.from(text, 'base64url'), d = crypto.createDecipheriv('aes-256-gcm', k, b.subarray(0, 12)); d.setAAD(with_(id, v)); d.setAuthTag(b.subarray(-16)); return Buffer.concat([d.update(b.subarray(12, -16)), d.final()]).toString(); }
+const update = (set, when, names, values) => db.send(new UpdateCommand({ TableName: TABLE, Key: NOW, UpdateExpression: set, ConditionExpression: when, ExpressionAttributeNames: names, ExpressionAttributeValues: values })).then(() => true, x => { if (x.name === 'ConditionalCheckFailedException') return false; throw x; });
+const noSong = v => db.send(new DeleteCommand({ TableName: TABLE, Key: NOW, ConditionExpression: 'v = :v', ExpressionAttributeValues: { ':v': v } })).catch(x => { if (x.name !== 'ConditionalCheckFailedException') throw x; });
+const web = (u, o) => fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(4000), ...o });      // the answer with a new sign-in gets longer: when it is lost, so is the sign-in
+// The screen has English letters only.
+const plain = (s, most) => { let t = String(s || '').normalize('NFKD').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2010-\u2015]/g, '-').replace(/[^ -~]/g, '').replace(/\(\s*\)|\[\s*\]/g, '').replace(/\s+/g, ' ').trim(); if (!/[A-Za-z0-9]/.test(t)) t = ''; return t.length > most ? t.slice(0, most - 3).trim() + '...' : t; };
+async function playing(e) {
+  const end = () => toBoard({ t: 'song', id: e.id, off: 1 }), row = await song();
+  if (!row || row.id !== e.id || row.no) return end();
+  const k = Buffer.from(e.k, 'base64url'); let f, v = row.v;
+  try { f = new URLSearchParams(openWith(k, row.id, v, row.c)); } catch { return; }              // she has just turned it on again, and the new key is on its way
+  if (!(row.asked > Date.now() - 300000)) await update('SET #a = :a', '#v = :v', { '#a': 'asked', '#v': 'v' }, { ':a': Date.now(), ':v': v });      // her phone can tell that the screen has the key
+  const renew = async () => {                                                             // gives false when there is nothing to go on with
+    const now = Date.now();
+    if (!await update('SET #l = :l', '#v = :v AND (attribute_not_exists(#l) OR #l < :n)', { '#l': 'busy', '#v': 'v' }, { ':v': v, ':l': now + 12000, ':n': now })) return false;      // two at once would end the sign-in
+    const r = await web('https://accounts.spotify.com/api/token', { method: 'POST', signal: AbortSignal.timeout(9000), headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: f.get('r'), client_id: f.get('i') }).toString() });
+    if (r.status === 400 && (await r.json()).error === 'invalid_grant') { await noSong(v); await end(); return false; }      // it ended, or she took it back
+    if (r.status !== 200) { console.warn('spotify sign-in answered', r.status); return false; }
+    const t = await r.json(), next = Math.max(now, v + 1);
+    f.set('a', t.access_token); f.set('x', now + t.expires_in * 1000); if (t.refresh_token) f.set('r', t.refresh_token);
+    if (!await update('SET #c = :c, #v = :w REMOVE #l', '#v = :v', { '#c': 'c', '#v': 'v', '#l': 'busy' }, { ':v': v, ':c': lockWith(k, row.id, next, f.toString()), ':w': next })) return false;
+    v = next; return true;
+  };
+  if (!(+f.get('x') > Date.now() + 30000) && !await renew()) return;
+  const look = () => web('https://api.spotify.com/v1/me/player/currently-playing?additional_types=episode', { headers: { authorization: 'Bearer ' + f.get('a') } });
+  let r = await look(); if (r.status === 401) { if (!await renew()) return; r = await look(); }
+  if (r.status === 403) { await update('SET #n = :n REMOVE #c', '#v = :v', { '#n': 'no', '#c': 'c', '#v': 'v' }, { ':n': 1, ':v': v }); return end(); }      // most likely she is not on the app's list. Her phone says so
+  if (r.status !== 200 && r.status !== 204) return console.warn('spotify answered', r.status);
+  const p = r.status === 200 ? await r.json() : {}, i = p.is_playing && p.item, words = ['v=1'];
+  if (i) {
+    const by = plain(i.artists ? i.artists.map(a => a.name).join(', ') : i.show?.name, 60), kind = i.type === 'episode' ? 'episode' : 'track';
+    words.push('t=' + encodeURIComponent(plain(i.name, 80) || (kind === 'track' ? 'A song' : 'A podcast')), 'left=' + Math.min(9999, Math.max(0, Math.round((i.duration_ms - p.progress_ms) / 1000) || 0)));
+    if (by) words.push('by=' + encodeURIComponent(by)); if (/^[A-Za-z0-9]{10,30}$/.test(i.id || '')) words.push(`u=${kind}/${i.id}`);
+  }
+  if ((await song())?.id !== e.id) return end();                                           // she turned it off meanwhile
+  const at = Date.now(); await toBoard({ t: 'song', id: e.id, v: at, c: lockWith(k, e.id, at, words.join('&')) });
+}
+
 // ---- what the board says ----
 async function fromBoard(e) {
   if (e.t === 'hi' && okN(e.at) && e.phones && typeof e.phones === 'object') {       // it has just connected, or its list of phones changed
@@ -78,11 +120,14 @@ async function fromBoard(e) {
     } catch (x) { if (x.name === 'ConditionalCheckFailedException') return; throw x; }   // an older list that came late
     const now = await list('phone'), want = Object.entries(e.phones).filter(([id, a]) => okId(id) && /^[\w-]{43}$/.test(a)).slice(0, 9);                       // eight, and one whose code is on the screen
     for (const l of await list('left')) { const i = want.findIndex(([id]) => id === l.sk); if (i >= 0) { want.splice(i, 1); await toBoard({ t: 'gone', id: l.sk }); } }      // it removed itself while the board was away
+    const s = await song(); if (s && !want.some(([id]) => id === s.id)) await noSong(s.v);
     for (const p of now) if (!want.some(([id]) => id === p.sk)) { await drop('phone', p.sk); for (const m of await list('down#' + p.sk)) await drop(m.pk, m.sk); }
     for (const [id, auth] of want) { const had = now.find(p => p.sk === id); if (had?.auth !== auth) await put({ pk: 'phone', sk: id, auth }); }
     for (const m of live(await list('up'))) if (want.some(([id]) => id === m.id)) await toBoard({ t: 'msg', id: m.id, n: m.n, c: m.c }); else await drop('up', m.sk);
   } else if (e.t === 'ok' && okId(e.id) && okN(e.n)) {
     await drop('up', order(e.n) + '#' + e.id);
+  } else if (e.t === 'song?' && okId(e.id) && /^[\w-]{43}$/.test(e.k)) {
+    await playing(e).catch(x => console.warn('song', x.name));                 // never its message: it can hold part of an answer
   } else if (e.t === 'cal' && okEntry(e)) {
     const [now] = await keepEntry(e, true);
     await toBoard(entry(now));                                                // also when somebody else was later: then the board gets theirs
@@ -117,11 +162,10 @@ async function join({ code, csr }) {
     await remove(made.certificateArn);
     throw x;
   }
-  try {                                                                                // the new board is in, whatever goes wrong with the old one's things
-    for (const i of await list('cal')) await drop('cal', i.sk);                        // locked with the old board's key, so nobody can read it any more
-    await drop('meta', 'board');
-    for (const old of before) await remove(old);                                      // one board at a time
-  } catch (x) { console.error('tidying after a new board', x.name); }
+  const tidy = f => f().catch(x => console.error('tidying after a new board', x.name)), end = Date.now() + 8000;      // the new board is in, whatever goes wrong with the old one's things
+  for (const old of before) await tidy(() => remove(old));                             // one board at a time
+  await tidy(() => drop('meta', 'board')); await tidy(() => drop('meta', 'song'));
+  await tidy(async () => { for (const i of await list('cal')) if (Date.now() < end) await drop('cal', i.sk); });      // locked with the old board's key, so nobody can read it any more
   return [200, answer];
 }
 async function remove(arn) {
@@ -144,7 +188,8 @@ const ASK = {
     if (!Array.isArray(got) || got.length > 100 || !got.every(okN)) return [400];
     const mine = 'down#' + phone.sk, all = live(await list(mine));
     for (const m of all) if (got.includes(m.n)) await drop(mine, m.sk);
-    return [200, { said: all.filter(m => !got.includes(m.n)).slice(0, 50).map(({ n, c }) => ({ n, c })), waiting: live(await list('up')).filter(m => m.id === phone.sk).length, push: !!phone.sub }];
+    const s = await song();
+    return [200, { said: all.filter(m => !got.includes(m.n)).slice(0, 50).map(({ n, c }) => ({ n, c })), waiting: live(await list('up')).filter(m => m.id === phone.sk).length, push: !!phone.sub, song: s?.id === phone.sk ? s.no ? 2 : s.asked ? 1 : 3 : 0 }];                                // 1 = on, 2 = Spotify refused, 3 = on, but the screen has not asked yet
   },
   async push(phone, { sub }) {                                                        // where its notifications go
     if (!okSub(sub)) return [400];
@@ -157,9 +202,17 @@ const ASK = {
     for (const e of puts) { const [now, mine] = await keepEntry(e); if (!now) full = true; if (mine) await toBoard(entry(now)); }
     return [200, { full, cal: (await calendar()).map(i => ({ id: i.sk, v: i.v, c: i.c })) }];
   },
+  async song(phone, { v, c, off }) {                                                    // what she listens to: on or off
+    const s = await song();
+    if (off) { if (s?.id === phone.sk) await drop(NOW.pk, NOW.sk); return [200, {}]; }
+    if (!okN(v) || !okSong(c) || v > Date.now() + 86400000) return [400];
+    await put({ ...NOW, id: phone.sk, v, c, ttl: Math.floor(Date.now() / 1000) + 190 * 86400 });      // Spotify ends a sign-in after 180 days
+    return [200, {}];
+  },
   async leave(phone) {                                                                 // this phone removes itself
     await put({ pk: 'left', sk: phone.sk, ttl: Math.floor(Date.now() / 1000) + 365 * 86400 });
     await drop('phone', phone.sk);
+    if ((await song())?.id === phone.sk) await drop(NOW.pk, NOW.sk);
     await toBoard({ t: 'gone', id: phone.sk });
     return [200, {}];
   },

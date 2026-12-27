@@ -200,8 +200,9 @@ class Link:
             return [Answer("gone", "")]
         if code != 200:
             return []
+        took = int(box.get("waiting", 0)) < self.waiting                    # the desk took something, so it is there
         self.waiting, out, got, seen = int(box.get("waiting", 0)), [], [], {}
-        self.stuck = (self.stuck or self.clock()) if self.waiting else 0
+        self.stuck = 0 if not self.waiting else self.clock() if took or not self.stuck else self.stuck
         for m in box.get("said", []):
             if type(m["n"]) is not int or not 0 < m["n"] < 2**53:
                 continue

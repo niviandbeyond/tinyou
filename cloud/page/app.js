@@ -7,6 +7,7 @@ const onHome = matchMedia('(display-mode: standalone)').matches || navigator.sta
 
 function steps() {                                          // which parts to show
   const can = 'PushManager' in window && Notification.permission !== 'granted', later = localStorage.getItem('later'), set = !!me && $('more').getAttribute('aria-expanded') === 'true';
+  if (!me && lost) { for (const i of ['add', 'pair']) $(i).hidden = true; $('away').hidden = false; $('m').classList.add('setup'); return; }
   $('add').hidden = onHome || !apple || !!me;
   $('pair').hidden = !!me || !$('add').hidden;
   $('bell').hidden = !me || !can || !!later || set;
@@ -17,7 +18,7 @@ function steps() {                                          // which parts to sh
   for (const [i, n] of [['t1', 1], ['t2', 2]]) if (tab === n) $(i).setAttribute('aria-current', 'page'); else $(i).removeAttribute('aria-current');
   for (const [i, a, b, w] of [['wher', me?.her, me?.him, 'I send messages to the desk screen, where ' + me?.him + ' answers.'], ['whim', me?.him, me?.her, 'The desk screen is mine. This phone shows our plans and tells me when something is finished.']]) { $(i).textContent = a || ''; const s = document.createElement('span'); s.textContent = w; $(i).append(s); }
   $('iam').textContent = me?.who ? 'This is ' + me[me.who] + '’s phone.' : ''; $('swap').hidden = !me?.who;
-  $('more').hidden = !me;
+  $('more').hidden = !me; drawSong();
   $('m').classList.toggle('setup', !me || !$('bell').hidden || !$('who').hidden);
   $('on2').hidden = !can;
   $('ring').textContent = can ? 'Notifications are off.' : 'PushManager' in window ? 'Notifications are on.' : '';
@@ -29,7 +30,7 @@ async function send(id, label, t, coded) {
     const n = await nextNumber(), r = await call('send', { n, c: await lock(me, n, 'v=1&do=' + id + (coded ? '&t=' + coded : '')) });
     if (r.status === 429) return brief('A lot is waiting already. Please try later.');
     if (!r.ok) throw 0;
-    if (id !== 'hello') { await ask('log', 'readwrite', s => s.put({ key: 'u' + n, n, act: id, ...(t && { t }) })); brief('Sent: ' + label); await draw(); }
+    if (id !== 'hello' && id !== 'song') { await ask('log', 'readwrite', s => s.put({ key: 'u' + n, n, act: id, ...(t && { t }) })); brief('Sent: ' + label); await draw(); }
     return true;
   } catch { brief('That did not go. Is this phone online?'); }
 }
@@ -56,13 +57,13 @@ async function look() {
   try {
     const r = await call('inbox', { got });
     if (r.status === 401) {                                 // removed on the desk screen, or not known there yet
-      if (Date.now() - (me.since || 0) > 240000) { await forget(); me = null; days = []; shown = ''; $('more').setAttribute('aria-expanded', false); steps(); $('s').textContent = $('pe').textContent = 'This phone was removed on the desk screen. Scan a new code to add it again.'; } else $('s').textContent = 'Waiting for the desk screen...';
+      if (Date.now() - (me.since || 0) > 240000) { await forget(); me = null; days = []; sharing = false; mySong = {}; shown = ''; $('more').setAttribute('aria-expanded', false); steps(); $('s').textContent = $('pe').textContent = 'This phone was removed on the desk screen. Scan a new code to add it again.'; } else $('s').textContent = 'Waiting for the desk screen...';
       return;
     }
     if (!r.ok) throw 0;
     const s = await r.json(), done = []; let fresh = false;
     for (const m of s.said) { try { const x = await receive(me, m); fresh ||= !!x && x.say !== 'hello'; } catch (x) { if (x.name !== 'OperationError') continue; } done.push(m.n); }        // one that does not open is thrown away
-    got = done; me = await getMe(); steps(); await draw();
+    got = done; me = await getMe(); if ('song' in s) { sharing = s.song === 1 || s.song === 3; songState = s.song; } steps(); await draw();
     if (fresh && loud) heart(); loud = true; if (fresh || Date.now() - daysAt > 30000) { daysAt = Date.now(); syncDays(); }
     if (Date.now() > note) $('s').textContent = s.waiting ? 'Kept until the desk screen is back online' : 'Everything has arrived';
     if (!s.push && 'PushManager' in window && Notification.permission === 'granted' && !ringing) { ringing = true; bell().catch(() => { }).finally(() => { ringing = false; }); }          // never holds up the messages
@@ -102,14 +103,14 @@ $('scan').addEventListener('click', async () => {
 // The keyboard covers the page on an iPhone, so the page takes the height that is left.
 const fit = () => { const v = visualViewport, up = innerHeight - v.height > 120; $('m').style.height = up ? v.height + 'px' : ''; $('m').classList.toggle('keys', up); if (up) { scrollTo(0, 0); $('log').scrollTop = 1e6; } };
 visualViewport?.addEventListener('resize', fit);
-$('out').addEventListener('click', async () => { const b = $('out'); if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to remove this phone'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Remove this phone'; }, 4000); return; } await call('leave', {}).catch(() => { }); await forget(); me = null; days = []; shown = ''; $('more').setAttribute('aria-expanded', false); steps(); $('s').textContent = ''; });
+$('out').addEventListener('click', async () => { const b = $('out'); if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to remove this phone'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Remove this phone'; }, 4000); return; } const gone = await call('leave', {}).then(r => r.ok, () => false); if (!gone && sharing) { b.textContent = 'Not removed. Is this phone online?'; return; } await forget(); me = null; sharing = false; mySong = {}; days = []; shown = ''; $('more').setAttribute('aria-expanded', false); steps(); $('s').textContent = ''; });
 
 noteForm($('note'), (t, coded) => send('text', 'your message', t, coded));
 
 (async () => {
   for (const [id, e, l] of WORDS.actions) { const b = document.createElement('button'), s = document.createElement('span'); s.textContent = e; b.append(s, l); b.addEventListener('click', () => { b.classList.add('sent'); setTimeout(() => b.classList.remove('sent'), 500); send(id, l); }); $('b').append(b); }
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js'); navigator.serviceWorker.addEventListener('message', () => look()); }
-  me = await getMe(); days = await getDays(); steps(); if (me) { await draw(); drawDays(true); }
+  me = await getMe(); days = await getDays(); await songBack(); steps(); if (me) { await draw(); drawDays(true); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { daysAt = 0; look(); } });
   for (; ;) { if (!document.hidden) await look(); await pause(5000); }
 })();

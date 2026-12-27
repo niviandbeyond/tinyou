@@ -92,6 +92,8 @@ bool Lock::open(const Phone& p, uint64_t n, const char* locked, char* words, siz
 
 void Lock::keyText(const uint8_t key[32], char out[BADGE]) { char b[48]; to64(key, 32, b, sizeof b); strcpy(out, b); }
 
+bool Lock::keyFrom(const char* text, uint8_t key[32]) { uint8_t b[33]; size_t n; if (strlen(text) != 43 || !from64(text, b, sizeof b, n) || n != 32) return false; memcpy(key, b, 32); return true; }
+
 // nonce, locked words, seal. The nonce is random, because several people write with the same key.
 static int sharedTerms(char* out, size_t room, const char* id, uint64_t v) { return snprintf(out, room, "tinyou|cal|%s|%llu", id, (unsigned long long)v); }
 

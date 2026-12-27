@@ -6,7 +6,7 @@
 static constexpr uint16_t WALL = Paper::rgb(255, 236, 212), CARD = Paper::rgb(255, 250, 240), EDGE = Paper::rgb(226, 188, 150), INK = Paper::rgb(59, 36, 23), SOFT = Paper::rgb(142, 104, 78),
                           RED = Paper::rgb(201, 64, 44), PINK = Paper::rgb(255, 222, 214), GREEN = Paper::rgb(58, 146, 104), WHITE = Paper::rgb(255, 255, 255), KEY = Paper::rgb(246, 220, 190), PAST = Paper::rgb(196, 164, 136);
 enum { SMALL, PLAIN, BIG };
-enum Id { BACK = 1, CLOSE, UP, DOWN, MORE, PLAY, ANSWER, MONTH, PREV, NEXT, LEAVE, LOOK, ADD, AIM, SHIFT, ERASE, SYMBOLS, SPACE, JOIN, HOME_ONLY, SOME, ONWARD, WRITE, SEND, NEW, SAVE, DROP, WORDS, EARLIER, LATER, LESS, FURTHER, OFTEN, DONE = OFTEN + 3, SNOOZE, ROW = 100, TILE = 200, KEYS = 300, DAY = 500, READY = 600 };
+enum Id { BACK = 1, CLOSE, UP, DOWN, MORE, PLAY, ANSWER, MONTH, PREV, NEXT, LEAVE, LOOK, ADD, AIM, SHIFT, ERASE, SYMBOLS, SPACE, JOIN, HOME_ONLY, SOME, ONWARD, WRITE, SEND, NEW, SAVE, DROP, WORDS, LIKE, EARLIER, LATER, LESS, FURTHER, OFTEN, DONE = OFTEN + 3, SNOOZE, ROW = 100, TILE = 200, KEYS = 300, DAY = 500, READY = 600 };
 static const int LIST = 4, ROW_Y = 46, ROW_STEP = 48, ROW_H = 44;
 static const struct { const char* words; Diary::Repeat repeat; } READYMADE[] = { { "🎂 Birthday", Diary::Yearly }, { "💍 Anniversary", Diary::Yearly }, { "💧 Drink water", Diary::Once }, { "🍱 Lunch", Diary::Once },
   { "💊 Medicine", Diary::Once }, { "📞 Call home", Diary::Once }, { "🛒 Shopping", Diary::Once }, { "💐 Date night", Diary::Once } };
@@ -656,6 +656,45 @@ void Menu::remove() {
   rows(facts.awayPhones);
 }
 
+void Menu::listening() {
+  head("Now playing");
+  if (!*facts.song) return empty("It is quiet now", "The music stopped");
+  paper_.box(12, 48, 296, 132, 16, CARD);
+  if (*facts.songLink) paper_.box(SONG_X, SONG_Y, SONG, SONG, 10, WHITE);
+  int wide = *facts.songLink ? 150 : 276, f = BIG;
+  static const int STEP[] = { 17, 20, 25 }, MOST[] = { 4, 4, 2 };
+  char t[96];
+  snprintf(t, sizeof t, "%s", facts.song);
+  while (f > SMALL && flow(t, f, 0, 0, wide, STEP[f], false) > MOST[f]) f--;
+  for (size_t n = strlen(t); n > 4 && flow(t, f, 0, 0, wide, STEP[f], false) > MOST[f];) strcpy(t + --n - 3, "...");
+  int lines = flow(t, f, 22, 68, wide, STEP[f], true);
+  paper_.text(22, 72 + lines * STEP[f], SMALL, facts.singer, SOFT, Paper::Left, wide);
+  paper_.text(22, 166, SMALL, *facts.songLink ? "Scan: open in Spotify" : "On Spotify", GREEN, Paper::Left, wide);
+  char s[48];
+  snprintf(s, sizeof s, "Tell %s you like it", l_.her);
+  button(LIKE, 12, 188, 296, s);
+}
+
+int Menu::ribbon(uint8_t* to, int w, int h) const {                       // a note, then the title and who sings
+  static const char* const NOTE[] = { "...####", "...####", "...#..#", "...#..#", "...#...", "...#...", ".###...", "####...", "####...", ".##...." };
+  char s[160];
+  snprintf(s, sizeof s, *facts.singer ? "%s \xC2\xB7 %s" : "%s", facts.song, facts.singer);
+  if (!to) return 26 + paper_.stamp(SMALL, s, RIBBON - 36) + 10;
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {               // round ends
+    int r = h / 2, dx = x < r ? r - x : x >= w - r ? x - (w - r - 1) : 0, dy = y < r ? r - y : y - r + 1;
+    Player::poke(to + y * w + x, dx && dx * dx + dy * dy > r * r + r ? 0 : 1);
+  }
+  for (int y = 0; y < 10; y++) for (int x = 0; x < 7; x++) if (NOTE[y][x] == '#') Player::poke(to + (y + (h - 10) / 2) * w + x + 11, 17);
+  return 26 + paper_.stamp(SMALL, s, RIBBON - 36, to, w, h, 26) + 10;
+}
+
+const uint16_t* Menu::ribbonColors() {                                    // see Paper::stamp()
+  static uint16_t c[18];
+  for (int i = 1; i < 17; i++) c[i] = Paper::rgb(255 + (59 - 255) * (i - 1) / 15, 250 + (36 - 250) * (i - 1) / 15, 240 + (23 - 240) * (i - 1) / 15);
+  c[17] = RED;
+  return c;
+}
+
 bool Menu::draw(RowSink& out) {
   if (top_ >= low_) return false;
   paper_.clear(WALL);
@@ -676,6 +715,7 @@ bool Menu::draw(RowSink& out) {
     case Pick: pick(); break;
     case Form: form(); break;
     case Due: due(); break;
+    case Listening: listening(); break;
   }
   paper_.draw(out, top_, low_);
   top_ = low_ = 0;
@@ -752,6 +792,13 @@ void Menu::tap(int x, int y, uint32_t now) {
       if (strspn(typed_, " ") == n) break;
       if (noting()) { strcpy(draft_.text, typed_ + strspn(typed_, " ")); go(Form); } else ask(Send, nullptr, from_ == Message1 || from_ == Replies);
       break;
+    case LIKE: {
+      if (!*facts.song) break;
+      int k = snprintf(typed_, sizeof typed_, "\xE2\x9D\xA4 I like this song: %s", facts.song);
+      if (k > LETTERS) { k = LETTERS; while (k && (typed_[k - 1] & 0xC0) == 0x80) k--; if (k && (uint8_t)typed_[k - 1] >= 0xC0) k--; typed_[k] = 0; }
+      ask(Send);
+      break;
+    }
     case NEW: add(page_ == OneDay ? day_ : today()); break;
     case WORDS:
       if (page_ == Form) { go(Pick); break; }

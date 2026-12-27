@@ -9,7 +9,7 @@ acts = [m for m in re.findall(r'^  \{ "(\w+)",\s*"([^"]+)",\s*"([^"]+)"', read('
 words = dict(actions=acts, **talking(T))
 for k, v in T['replies'].items(): words['say'][k][1] = v.get('desk', v['say']).replace('\n', ' ')
 files = {n: open(at('page', n), 'rb').read() for n in sorted(os.listdir(at('page'))) if n not in ('words.js', 'qr.js', 'config.js')}
-files['words.js'] = ('const WORDS=' + json.dumps(words, ensure_ascii=False, separators=(',', ':')) + ';\nconst PICTURES=' + json.dumps(pictures(), ensure_ascii=False) + ';\n').encode()
+files['words.js'] = ('const WORDS=' + json.dumps(words, ensure_ascii=False, separators=(',', ':')) + ';\nconst PICTURES=' + json.dumps(pictures(), ensure_ascii=False) + ';\nconst SPOTIFY=' + json.dumps(T.get('spotify', '')) + ';\n').encode()      # the public name of your own Spotify app, or nothing
 files['qr.js'] = subprocess.run([at('node_modules/.bin/esbuild'), '--bundle', '--minify', '--format=iife', '--target=safari16', '--legal-comments=inline'], input=b"import {decodeQR} from 'qr/decode.js';self.readQr=i=>decodeQR(i);", cwd=HERE, capture_output=True, check=True).stdout
 if os.environ.get('PAGE'):                                # a folder to look at or test the page from
     for n, b in files.items(): open(os.path.join(os.environ['PAGE'], n), 'wb').write(b)

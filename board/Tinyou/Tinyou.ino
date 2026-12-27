@@ -269,11 +269,30 @@ static void say(const TalkReply& r, uint32_t now, bool answer) {
   brain.react(r.does, now);
 }
 
+// What she listens to, on a strip at her feet, between the two buttons. A tap on it opens the page with the song.
+static Away::Song song;
+static uint32_t songAt = 0;                            // when it was last heard of
+static int songWide = 0;                               // the strip on the screen, 0 = none
+static const int SONG_Y = 213, SONG_H = 24;
+static bool hearSong(uint32_t now) {                   // true = it is another one than before
+  static Away::Song s;
+  if (Away::song(s)) {
+    songAt = now;
+    if (!memcmp(&s, &song, sizeof s)) return false;
+    song = s;
+    return true;
+  }
+  if (!song.title[0] || now - songAt < 300000) return false;      // no news for five minutes
+  song = {};
+  return true;
+}
+
 // A touch goes to the buttons first, then to the figure.
 static void touched(uint32_t now) {
   int x = 0, y = 0;
   if (touchMap.ready()) touchMap.find(touch.rawX(), touch.rawY(), x, y);
   if (touchMap.ready() && tapped && talk.onMenu(x, y)) return go(View::Pages, now);
+  if (touchMap.ready() && tapped && songWide && brain.resting() && abs(x - 160) <= min(songWide / 2 + 6, 88) && y > SONG_Y - 14) { go(View::Pages, now); return menu->open(now, Menu::Listening); }
   bool button = touchMap.ready() && talk.over(x, y);
   brain.rub(touch.rubbing() && !button, now);
   if (!(tapped || (button && touch.let()))) return;
@@ -294,7 +313,8 @@ static bool buttons(uint32_t now) {
     if (brain.speaking()) { const TalkAfter* a = talk.heard(brain.speaking(), now); brain.setLow(a && a->low, now); }
   }
   talk.update(now, touchMap.ready() && brain.resting() && !brain.asleep(), hour);
-  if (talk.look() == look && since == viewAt) return false;
+  bool other = hearSong(now);
+  if (talk.look() == look && since == viewAt && !other) return false;
   since = viewAt;
   look = talk.look();
   Talk::Piece p[Talk::PIECES];
@@ -302,6 +322,12 @@ static bool buttons(uint32_t now) {
   int n = talk.pieces(p);
   for (int i = 0; i < n; i++) { char name[24]; snprintf(name, sizeof name, "say-%s", p[i].clip); top[i] = { CHARACTER.find(name), p[i].x, p[i].y }; }
   if (!player.setTop(top, n)) Serial.println("No room for the buttons");
+  songWide = 0;
+  if (n == 3 && song.title[0]) {
+    int w = menu->ribbon(nullptr);
+    uint8_t* to = player.addTop(160 - w / 2, SONG_Y, w, SONG_H, Menu::ribbonColors());
+    if (to) { menu->ribbon(to, w, SONG_H); songWide = w; }
+  }
   player.redrawAll();
   return true;
 }
@@ -364,8 +390,10 @@ static void keepDiary() {
 // Festivals and dates of the year ahead, for the phones. The board knows the rules, so it sends the days: one entry each, when they change.
 static const int SHOW = 10;
 static uint32_t told[SHOW] = {};                          // what the calendar has of them
+static int nextDay = 0;                                 // which of them is looked at next
+static void tellDays() { memset(told, 0, sizeof told); nextDay = 0; }
 static bool upcoming(Diary::Row& r) {
-  static int at = 0;
+  int& at = nextDay;
   static Plan::Coming list[SHOW];
   if (at == 0) memset(list, 0, sizeof list);
   static int n = 0;
@@ -395,10 +423,10 @@ static void sharing(uint32_t now) {
   static Diary::Row r;
   if (now - at < 400 || !clockNow || time(nullptr) < 1780000000 || (view == View::Pages && menu->busy())) return;      // not while a reminder is being written here
   at = now;
-  if (Away::freshCalendar()) { diary.tellAll(); memset(told, 0, sizeof told); }
+  if (Away::freshCalendar()) { diary.tellAll(); tellDays(); }
   if (diary.stamp((uint64_t)time(nullptr) * 1000, esp_random)) { keepDiary(); sentAt = now - 20000; from = -1; }      // also without a line: the time of the change decides who wins
   if (Away::state() != Away::On) return;
-  if (askedDay != clockNow / 86400) { if (askedDay) { Away::askAll(); memset(told, 0, sizeof told); } askedDay = clockNow / 86400; }
+  if (askedDay != clockNow / 86400) { if (askedDay) { Away::askAll(); tellDays(); } askedDay = clockNow / 86400; }
   bool changed = false;
   char by[Diary::BY], text[Diary::TEXT + 1];
   while (Away::shared(r)) {
@@ -438,6 +466,7 @@ static void pages(uint32_t now) {
   if (menu->idle(now)) return go(View::People, now);
   followDay(now);
   tell();
+  if (hearSong(now) && menu->page() == Menu::Listening) menu->changed();
   static uint32_t checked = 0;
   if (now - checked > 300 || viewAt == now) {
     checked = now;
@@ -505,6 +534,7 @@ static void pages(uint32_t now) {
     screen.flush();
     Meter::picture(micros() - began, screen.wireUs(), 0);
     if (menu->page() == Menu::PageCode || menu->page() == Menu::KeyCode) qr(menu->page() == Menu::KeyCode ? keyCode : Away::page(), Menu::CODE_X, Menu::CODE_Y, Menu::CODE);
+    if (menu->page() == Menu::Listening && song.link[0]) qr(String("https://open.spotify.com/") + song.link, Menu::SONG_X, Menu::SONG_Y, Menu::SONG);
     if (!menu->fits()) Serial.println("This page is too full");
   }
   delay(2);
@@ -565,6 +595,9 @@ void setup() {
   for (int p : BOARD.keepHigh) if (p >= 0) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }
   store.begin("people", false);
   menu = new Menu(CHARACTER, FONTS, LISTS, plan, history, diary);
+  menu->facts.song = song.title;
+  menu->facts.singer = song.by;
+  menu->facts.songLink = song.link;
   auto kept = [](const char* name, size_t most, size_t exact, auto use) {      // memory only while it is read
     size_t n = store.getBytesLength(name);
     if (!n || n > most || (exact && n != exact)) return;

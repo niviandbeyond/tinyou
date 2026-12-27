@@ -11,13 +11,13 @@ const wait = async (f, what, ms = 9000) => { for (const end = Date.now() + ms; D
 const rows = new Map(), key = k => k.pk + '\n' + k.sk, named = n => Object.assign(new Error(n), { name: n }), certs = new Map();
 let toDesk = () => { }, attached = [], pushes = [], pushStatus = 201, pushKey = JSON.stringify(crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' }));
 const AWS = {
-  Get: i => ({ Item: structuredClone(rows.get(key(i.Key))) }), Put: i => { const c = i.ConditionExpression, r = rows.get(key(i.Item)); if (c) { if (c !== 'attribute_not_exists(v) OR v < :v') throw new Error('unknown ' + c); if (r && !(r.v < i.ExpressionAttributeValues[':v'])) throw named('ConditionalCheckFailedException'); } rows.set(key(i.Item), structuredClone(i.Item)); return {}; }, Delete: i => { rows.delete(key(i.Key)); return {}; },
+  Get: i => ({ Item: structuredClone(rows.get(key(i.Key))) }), Put: i => { const c = i.ConditionExpression, r = rows.get(key(i.Item)); if (c) { if (c !== 'attribute_not_exists(v) OR v < :v') throw new Error('unknown ' + c); if (r && !(r.v < i.ExpressionAttributeValues[':v'])) throw named('ConditionalCheckFailedException'); } rows.set(key(i.Item), structuredClone(i.Item)); return {}; }, Delete: i => { const c = i.ConditionExpression; if (c && !(c === 'v = :v' && rows.get(key(i.Key))?.v === i.ExpressionAttributeValues[':v'])) throw named('ConditionalCheckFailedException'); rows.delete(key(i.Key)); return {}; },
   Query: i => ({ Items: [...rows.values()].filter(r => r.pk === i.ExpressionAttributeValues[':p']).sort((a, b) => a.sk < b.sk ? -1 : 1).map(r => structuredClone(r)) }),
   Update: i => {
     const v = i.ExpressionAttributeValues || {}, n = i.ExpressionAttributeNames || {}, r = rows.get(key(i.Key)), c = i.ConditionExpression;
-    if (c && !(c.startsWith('attribute_not_exists(#a)') ? !(r?.at >= v[':a']) : c.startsWith('attribute_not_exists(used)') ? r && !r.used && r.hash === v[':h'] : c === 'attribute_exists(pk)' ? !!r : (() => { throw new Error('unknown ' + c); })())) throw named('ConditionalCheckFailedException');
+    if (c && !(c.startsWith('attribute_not_exists(#a)') ? !(r?.at >= v[':a']) : c.startsWith('attribute_not_exists(used)') ? r && !r.used && r.hash === v[':h'] : c === 'attribute_exists(pk)' ? !!r : c === '#v = :v' ? r?.v === v[':v'] : c === '#v = :v AND (attribute_not_exists(#l) OR #l < :n)' ? r?.v === v[':v'] && !(r.busy >= v[':n']) : (() => { throw new Error('unknown ' + c); })())) throw named('ConditionalCheckFailedException');
     const x = r || { ...i.Key }; let m;
-    if ((m = /^SET (\S+) = (\S+)$/.exec(i.UpdateExpression))) x[n[m[1]] || m[1]] = v[m[2]]; else if ((m = /^REMOVE (\S+)$/.exec(i.UpdateExpression))) delete x[n[m[1]]]; else if ((m = /^ADD (\S+) (\S+)$/.exec(i.UpdateExpression))) x[m[1]] = (x[m[1]] || 0) + v[m[2]]; else throw new Error(i.UpdateExpression);
+    if ((m = /^SET (\S+) = (\S+)( REMOVE #c)?$/.exec(i.UpdateExpression))) { x[n[m[1]] || m[1]] = v[m[2]]; if (m[3]) delete x.c; } else if (i.UpdateExpression === 'SET #c = :c, #v = :w REMOVE #l') { x.c = v[':c']; x.v = v[':w']; delete x.busy; } else if ((m = /^REMOVE (\S+)$/.exec(i.UpdateExpression))) delete x[n[m[1]]]; else if ((m = /^ADD (\S+) (\S+)$/.exec(i.UpdateExpression))) x[m[1]] = (x[m[1]] || 0) + v[m[2]]; else throw new Error(i.UpdateExpression);
     rows.set(key(i.Key), x); return {};
   },
   Publish: i => { ok(i.topic === 'tinyou/desk/down' && i.payload.length < 1400, 'topic and size'); toDesk(i.payload.toString()); return {}; },
@@ -34,7 +34,16 @@ const load = Module._load; Module._load = (n, ...a) => n.startsWith('@aws-sdk/')
 Object.assign(process.env, { TABLE: 't', POLICY: 'p', PUSH_KEY: 'k', PAGE: 'https://main.example.amplifyapp.com' });
 const post = require('../post.js'), realFetch = fetch;
 const board = async m => { process.env.SIDE = 'board'; const r = post.handler(m); process.env.SIDE = 'phones'; return r; };      // which side is read before the first wait
-global.fetch = async (u, o) => { if (String(u).startsWith('http://127')) return realFetch(u, o); pushes.push({ u, o }); return { status: pushStatus }; };
+global.fetch = async (u, o) => { if (String(u).startsWith('http://127')) return realFetch(u, o); if (/^https:\/\/(api|accounts)\.spotify\.com\//.test(u)) return spotify(String(u), o); pushes.push({ u, o }); return { status: pushStatus }; };
+
+// ---- Spotify, as little as is needed: each sign-in can be renewed once, as with the real one ----
+const S = { good: 'refresh0', access: 'access0', n: 0, asked: 0, renewed: 0, plays: null, status: 0 };
+async function spotify(u, o) {
+  await new Promise(r => setTimeout(r, 5));                 // no two answers in one millisecond
+  const json = (status, x) => ({ status, ok: status < 300, json: async () => x });
+  if (u === 'https://accounts.spotify.com/api/token') { const q = new URLSearchParams(o.body); if (q.get('client_id') !== S.app || q.get('grant_type') !== 'refresh_token' || q.get('refresh_token') !== S.good) return json(400, { error: 'invalid_grant' }); S.renewed++; S.n++; S.good = 'refresh' + S.n; S.access = 'access' + S.n; return json(200, { access_token: S.access, refresh_token: S.good, expires_in: 3600 }); }
+  S.asked++; if (S.status) return json(S.status, {}); if (o.headers.authorization !== 'Bearer ' + S.access) return json(401, {}); return S.plays ? json(200, S.plays) : json(204);
+}
 
 // ---- one browser, one board ----
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', webmanifest: 'application/manifest+json' };
@@ -48,8 +57,9 @@ const api = http.createServer((q, r) => {
   });
 });
 const site = http.createServer((q, r) => {
-  const n = q.url === '/' ? 'index.html' : q.url.slice(1).split('?')[0], pub = JSON.parse(pushKey);
+  const n = q.url.slice(1).split('?')[0] || 'index.html', pub = JSON.parse(pushKey);
   if (n === 'config.js') { r.writeHead(200, { 'content-type': 'text/javascript' }); return r.end('self.TINYOU=' + JSON.stringify({ api: apiUrl, push: Buffer.concat([Buffer.from([4]), Buffer.from(pub.x, 'base64url'), Buffer.from(pub.y, 'base64url')]).toString('base64url') })); }
+  if (n === 'words.js') { r.writeHead(200, { 'content-type': 'text/javascript' }); return r.end(fs.readFileSync(path.join(PAGE, n), 'utf8').replace('SPOTIFY=""', 'SPOTIFY="' + 'ab12'.repeat(8) + '"')); }
   if (!fs.existsSync(path.join(PAGE, n))) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': TYPES[n.split('.').pop()], 'content-security-policy': csp.replace('${Api}', apiUrl) }); r.end(fs.readFileSync(path.join(PAGE, n)));
 });
@@ -103,7 +113,7 @@ class Desk {
   const shot = n => SHOTS && page.screenshot({ path: path.join(SHOTS, n + '.png') }), says = () => page.textContent('#s'), log = () => page.$$eval('#log p', p => p.map(x => x.textContent));
   await page.goto(pageUrl); await page.waitForSelector('#pair', { state: 'visible' }); ok(await page.isVisible('#pair') && !await page.isVisible('#talk'), 'first the code'); await shot('1-pair');
   await page.click('#scan'); await wait(async () => (await desk.state()).paired, 'the phone is added', 20000); ok((await desk.state()).n === 1, 'one phone');
-  await wait(async () => await page.textContent('h1') === 'Little Alex', 'the names came, locked'); ok(!(await page.isVisible('#pair')) && await page.isVisible('#who') && !await page.isVisible('#talk'), 'it asks who holds the phone'); ok((await page.textContent('#wher')).startsWith('Alex') && (await page.textContent('#whim')).startsWith('Sam'), 'with both names'); await shot('1b-who'); await page.click('#wher'); await wait(async () => await page.isVisible('#talk') && await page.isVisible('#tabs'), 'now they can talk'); ok(await desk.take() === null, 'hello is not a message');
+  await wait(async () => await page.textContent('#t') === 'Little Alex', 'the names came, locked'); ok(!(await page.isVisible('#pair')) && await page.isVisible('#who') && !await page.isVisible('#talk'), 'it asks who holds the phone'); ok((await page.textContent('#wher')).startsWith('Alex') && (await page.textContent('#whim')).startsWith('Sam'), 'with both names'); await shot('1b-who'); await page.click('#wher'); await wait(async () => await page.isVisible('#talk') && await page.isVisible('#tabs'), 'now they can talk'); ok(await desk.take() === null, 'hello is not a message');
 
   // There and back
   const press = t => page.click(`#b button:has-text("${t}")`);
@@ -152,6 +162,44 @@ class Desk {
   const cals = [...rows.values()].filter(r => r.pk === 'cal'); ok(!/Medicine|Dentist|Offline|Gym|Alex|Sam/.test(JSON.stringify(cals)), 'AWS cannot read any of it');
   await page.evaluate(() => { month = 1; drawDays(); }); ok(await page.$$eval('#grid button', x => x.length >= 28 && x.length <= 42 && x.length % 7 === 0), 'whole weeks'); await page.evaluate(() => { month = 0; drawDays(); });
   await page.click('#t1'); ok(await page.isVisible('#talk'), 'back to the messages');
+
+  // Her music
+  { const auth = []; let answer = q => '?code=c1&state=' + q.get('state'), verifier; S.app = await page.evaluate(() => SPOTIFY); ok(/^[0-9a-f]{32}$/.test(S.app), 'the name of the app');
+    await b.route('https://accounts.spotify.com/**', async r => {
+      const u = new URL(r.request().url()), h = { 'access-control-allow-origin': '*' };
+      if (u.pathname === '/authorize') { auth.push(u.searchParams); return r.fulfill({ status: 200, contentType: 'text/html', body: '<script>location.href=' + JSON.stringify(u.searchParams.get('redirect_uri') + answer(u.searchParams)) + '</script>' }); }
+      const q = new URLSearchParams(r.request().postData()); verifier = q.get('code_verifier'); if (q.get('code') !== 'c1' || crypto.createHash('sha256').update(verifier).digest('base64url') !== auth.at(-1).get('code_challenge')) return r.fulfill({ status: 400, headers: h, body: '{}' });
+      return r.fulfill({ status: 200, headers: h, contentType: 'application/json', body: JSON.stringify({ access_token: S.access, refresh_token: S.good, expires_in: 3600 }) });
+    });
+    const heard = async (f, what) => { let l; await wait(async () => { const x = await desk.ask('song'); if (x !== 'SAME') l = x; return l !== undefined && f(l); }, what + ': ' + l); return l; }, open = async () => { if (!await page.isVisible('#set')) await page.click('#more'); }, row = () => rows.get('meta\nsong'), again = async () => { await desk.ask('wifi 0'); await desk.ask('wifi 1'); };
+    await open(); ok(await page.isVisible('#song') && /Share/.test(await page.textContent('#mg')) && /Sam/.test(await page.textContent('#ms')) && !await page.isVisible('#tune'), 'it is off, and says what it does'); await shot('5-song-off');
+    answer = q => '?error=access_denied&state=' + q.get('state'); await page.click('#mg'); await page.waitForURL(pageUrl + '/'); await wait(async () => /did not allow/.test(await page.textContent('#ms')), 'she said no'); ok(!row(), 'then nothing is kept');
+    answer = () => '?code=c1&state=evil'; await page.click('#mg'); await wait(async () => page.url() === pageUrl + '/' && await page.isVisible('#more'), 'back'); await new Promise(r => setTimeout(r, 200)); ok(!row(), 'an answer to somebody else’s question counts for nothing');
+    S.plays = { is_playing: true, progress_ms: 10000, item: { type: 'track', id: '4cOdK2wGLETKBW3PvgPWqT', name: 'Déjà Vu “Live” (Ελλάδα) & more', duration_ms: 200000, artists: [{ name: 'Beyoncé' }, { name: 'B|C' }] } };
+    answer = q => '?code=c1&state=' + q.get('state'); await open(); await page.click('#mg'); await wait(async () => await page.isVisible('#tune'), 'she sees that it is on'); ok(page.url() === pageUrl + '/' && /^On\. Sam sees/.test(await page.textContent('#ms')) && /Stop/.test(await page.textContent('#mg')), 'with a way to stop'); await shot('5b-song-on');
+    ok(auth.at(-1).get('scope') === 'user-read-currently-playing' && auth.at(-1).get('redirect_uri') === pageUrl + '/' && auth.at(-1).get('code_challenge_method') === 'S256', 'only the song that plays now');
+    const first = await heard(l => l.startsWith('SONG D'), 'the song is on the desk screen'); ok(first === 'SONG Deja Vu "Live" & more|Beyonce, B|C|track/4cOdK2wGLETKBW3PvgPWqT', first);
+    ok(!/access0|refresh0|Deja|Beyonce/.test(JSON.stringify([...rows])) && row().c.length > 60, 'AWS holds only the locked sign-in'); ok(!(await log()).some(x => /music/.test(x)), 'it is no message'); ok(await desk.take() === null, 'on the desk neither');
+    // the access runs out: it is renewed once, also when two questions come together
+    const k = JSON.parse(desk.lines.filter(l => /"song\?"/.test(l)).at(-1).replace(/^UP \d+ /, '')); S.access = 'gone'; const was = row().v; await Promise.all([board(k), board(k), board(k)]); ok(S.renewed === 1 && row().v > was && S.good === 'refresh1' && !row().busy, 'renewed once, not ' + S.renewed);
+    S.plays.item = { type: 'episode', id: 'x'.repeat(22), name: 'Ελλάδα', duration_ms: 5000, show: { name: 'A show' } }; await board(k); ok(await heard(l => /show/.test(l), 'a podcast') === 'SONG A podcast|A show|episode/' + 'x'.repeat(22), 'a name that the screen has no letters for');
+    S.plays.item = { type: 'track', id: '4cOdK2wGLETKBW3PvgPWqT', name: '&'.repeat(40) + 'x' + '&'.repeat(200), duration_ms: 9e9, artists: Array(30).fill({ name: 'a&b' }) }; await board(k); const long = await heard(l => /&&&/.test(l), 'the longest names'); ok(long.length < 200 && /\.\.\./.test(long), long);
+    S.plays.is_playing = false; await board(k); await heard(l => l === 'SONG ||', 'paused'); S.plays = null; await board(k); await new Promise(r => setTimeout(r, 100)); ok(await desk.ask('song') === 'SONG ||', 'nothing plays'); const n0 = desk.lines.length; for (const s of [429, 500]) { S.status = s; await board(k); } S.status = 0; await new Promise(r => setTimeout(r, 100)); ok(await desk.ask('song') === 'SAME' && row(), 'trouble at Spotify changes nothing');
+    { const a = S.asked; await board({ ...k, k: 'A'.repeat(43) }); ok(S.asked === a && row(), 'a wrong key opens nothing'); await board({ ...k, id: 'aaaaaaaa' }); ok(S.asked === a && row(), 'nor does another phone'); }
+    // she stops it here
+    S.plays = { is_playing: true, progress_ms: 0, item: { type: 'track', id: '1'.repeat(22), name: 'One', duration_ms: 9000, artists: [{ name: 'Two' }] } }; await board(k); await heard(l => /One/.test(l), 'plays again'); await open(); await page.click('#mg'); await wait(async () => !await page.isVisible('#tune'), 'she sees that it is off'); await heard(l => l === 'SONG ||', 'and the desk forgets it'); ok(!row(), 'and so does AWS'); { const a = S.asked; await board(k); ok(S.asked === a, 'nobody asks Spotify any more'); }
+    // she ends it at Spotify
+    await page.click('#mg'); await wait(async () => await page.isVisible('#tune') && row(), 'on once more'); await heard(l => /One/.test(l), 'and heard'); const k2 = JSON.parse(desk.lines.filter(l => /"song\?"/.test(l)).at(-1).replace(/^UP \d+ /, '')); ok(k2.k !== k.k, 'with a new key'); await board(k); ok(row(), 'the old key does no harm'); S.access = S.good = 'none'; await board(k2); ok(!row(), 'ended there, ended here'); await heard(l => l === 'SONG ||', 'and on the desk'); await page.evaluate(() => look()); ok(/It stopped/.test(await page.textContent('#ms')), 'her phone says so');
+    // the sign-in came back to Safari
+    S.good = 'refresh8'; S.access = 'access8'; await page.evaluate(() => { mySong = { v: 'v'.repeat(64), state: 'st', at: Date.now() }; return putSong(mySong); }); const other = await chromium.launch({ channel: 'chromium' }), p2 = await other.newPage(); await p2.goto(pageUrl + '/?code=c1&state=st'); await p2.waitForSelector('#away', { state: 'visible' }); ok(p2.url() === pageUrl + '/' && !await p2.isVisible('#pair') && await p2.evaluate(() => lost.endsWith('code=c1&state=st')), 'it offers to copy it'); await p2.setViewportSize({ width: 393, height: 780 }); if (SHOTS) await p2.screenshot({ path: path.join(SHOTS, '5c-safari.png') }); await other.close();
+    auth.push(new URLSearchParams({ code_challenge: crypto.createHash('sha256').update('v'.repeat(64)).digest('base64url') })); await page.evaluate(() => drawSong()); ok(await page.isVisible('#mp'), 'and here it can be pasted'); ok(await page.evaluate(u => songFrom(u), pageUrl + '/?code=c1&state=st') && row(), 'that works too'); await page.evaluate(() => drawSong());
+    { const w = { requestContext: { http: { method: 'POST' } }, rawPath: '/song', headers: { 'x-id': k.id, 'x-token': await page.evaluate(() => me.token) } }, ask = x => post.handler({ ...w, body: JSON.stringify(x) }).then(r => r.statusCode); for (const x of [{}, { v: 1 }, { v: 1, c: 'x' }, { v: -1, c: 'A'.repeat(50) }, { v: Date.now() + 2 * 864e5, c: 'A'.repeat(50) }, { v: 1, c: 'A'.repeat(3001) }]) ok(await ask(x) === 400, 'odd'); ok(row(), 'and it is still on'); }
+    await page.evaluate(() => songStop()); await page.click('#back'); await b.unroute('https://accounts.spotify.com/**'); ok(!errors.length, 'no errors: ' + errors.join());
+    // not on the list; and a screen that never got the key
+    await b.route('https://accounts.spotify.com/**', r => r.abort()); const put = () => post.handler({ requestContext: { http: { method: 'POST' } }, rawPath: '/song', headers: { 'x-id': k.id, 'x-token': pass2 }, body: JSON.stringify({ v: Date.now(), c: 'A'.repeat(60) }) }), pass2 = await page.evaluate(() => me.token);
+    await put(); await page.evaluate(async () => { mySong = { on: Date.now() - 3e5 }; await look(); }); ok(/has not asked/.test(await page.textContent('#ms')) && await page.evaluate(() => sharing), 'it says that the screen has not asked'); await page.evaluate(() => { me.who = ''; drawSong(); }); ok(await page.evaluate(() => !$('song').hidden), 'it can be stopped by whoever holds the phone'); await page.evaluate(() => { me.who = 'her'; drawSong(); });
+    const K = crypto.randomBytes(32), iv = crypto.randomBytes(12), v = Date.now(), c = crypto.createCipheriv('aes-256-gcm', K, iv); c.setAAD(Buffer.from(`tinyou|cal|${k.id}|${v}`)); const all = Buffer.concat([iv, c.update('i=x&r=y&a=' + S.access + '&x=' + (v + 9e5)), c.final(), c.getAuthTag()]); rows.set('meta\nsong', { pk: 'meta', sk: 'song', id: k.id, v, c: all.toString('base64url') });
+    const q = { t: 'song?', id: k.id, k: K.toString('base64url') }; S.status = 204; await board(q); ok(row().asked, 'asked'); await page.evaluate(() => look()); ok(!/has not asked/.test(await page.textContent('#ms')), 'and her phone knows'); S.status = 403; await board(q); S.status = 0; ok(row().no && !row().c, 'refused: the sign-in is gone'); await page.evaluate(() => look()); ok(/refused/.test(await page.textContent('#ms')) && !await page.evaluate(() => sharing), 'and she reads why'); await page.evaluate(() => { mySong = {}; return call('song', { off: 1 }); }); ok(!row(), 'cleared'); await page.evaluate(() => look()); await b.unroute('https://accounts.spotify.com/**'); }
 
   // The board is away; more waits than it can hold at once
   await desk.ask('wifi 0'); toDesk = () => { };

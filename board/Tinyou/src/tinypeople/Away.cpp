@@ -60,7 +60,7 @@ struct Reply { Said what; char phone[9]; uint64_t n; int ticket; };         // t
 Preferences store;
 SemaphoreHandle_t lock = xSemaphoreCreateRecursiveMutex();                 // MQTT, the page and the screen run beside each other
 struct Guard { Guard() { xSemaphoreTakeRecursive(lock, portMAX_DELAY); } ~Guard() { xSemaphoreGiveRecursive(lock); } };
-QueueHandle_t mail, spoken, calIn, calOut;                                                  // in, and the replies picked on the screen. So the drawing never waits for the lock
+QueueHandle_t mail, spoken, calIn, calOut, songs;                                                  // in, and the replies picked on the screen. So the drawing never waits for the lock
 std::atomic<int> count_{0}, helper_{-1};
 std::atomic<bool> paired{false};
 esp_mqtt_client_handle_t mqtt = nullptr;
@@ -77,6 +77,9 @@ uint64_t calSince = 0;                                                      // h
 bool calAsk = false, calGap = false;
 uint32_t calAskAt = 0;
 std::atomic<bool> calNew{false};
+struct { char id[9]; uint8_t key[32]; } songOf = {};                        // whose music, and the key to her sign-in at the post office
+uint64_t songSeen = 0;
+uint32_t songAt = 0, songWait = 0;                                          // when it was asked for, and how long until the next time
 int early[8], earlyAt = 0;                                                  // answers that came before their ticket was written down
 std::atomic<int> state_{Away::Off};
 std::atomic<int> lineError{0}, tlsError{0};
@@ -88,8 +91,10 @@ std::atomic<bool> paused_{false}, resting_{false}, awake_{true};
 uint64_t now() { timeval t; gettimeofday(&t, nullptr); return (uint64_t)t.tv_sec * 1000 + t.tv_usec / 1000; }
 bool clockSet() { return time(nullptr) > 1780000000; }
 
+Lock::Phone* find(const char* id);
 int helperAt() { for (int i = 0; i < phoneCount; i++) if (phones[i].helper) return i; return -1; }
-void keepPhones() { count_ = phoneCount; helper_ = helperAt(); store.putBytes("phones", phones, phoneCount * sizeof(Lock::Phone)); if (!phoneCount) store.remove("phones"); }
+void noSong() { songOf = {}; store.remove("song"); static const Away::Song none = {}; xQueueOverwrite(songs, &none); }
+void keepPhones() { count_ = phoneCount; helper_ = helperAt(); store.putBytes("phones", phones, phoneCount * sizeof(Lock::Phone)); if (!phoneCount) store.remove("phones"); if (songOf.id[0] && !find(songOf.id)) noSong(); }
 void keepReplies() { store.putBytes("replies", reply, replies * sizeof(Reply)); if (!replies) store.remove("replies"); }
 
 Lock::Phone* find(const char* id) {
@@ -178,10 +183,28 @@ void entry(const char* json, char* c, size_t room) {
   if (field(json, "m", more, sizeof more)) calAsk = true;
 }
 
+// What she plays. The post office answers only when it was asked.
+void song(const char* json, char* c, size_t room, char* words, size_t most) {
+  char id[12], v[24], n[8];
+  static Away::Song s;
+  if (!field(json, "id", id, sizeof id) || strcmp(id, songOf.id)) return;
+  if (field(json, "off", n, sizeof n)) return noSong();                               // she turned it off
+  if (!field(json, "v", v, sizeof v) || !field(json, "c", c, room)) return;
+  uint64_t at = strtoull(v, nullptr, 10);
+  if (at <= songSeen || !Lock::openShared(songOf.key, id, at, c, words, most)) return;
+  songSeen = at;
+  s = {};
+  int left = readField(words, "left", n, sizeof n) ? atoi(n) : 0;
+  if (readField(words, "t", s.title, sizeof s.title)) { readField(words, "by", s.by, sizeof s.by); readField(words, "u", s.link, sizeof s.link); songWait = min(max(left + 2, 5), 45) * 1000; }
+  else { s = {}; songWait = 90000; }
+  xQueueOverwrite(songs, &s);
+}
+
 void arrived(const char* json) {
   char t[8], id[12], num[24];
   static char c[Lock::LOCKED + 1], words[Lock::LOCKED];                               // only the MQTT task comes here, and its stack is small
   if (field(json, "t", t, sizeof t) && !strcmp(t, "cal")) return entry(json, c, sizeof c);
+  if (!strcmp(t, "song")) return song(json, c, sizeof c, words, sizeof words);
   if (!field(json, "t", t, sizeof t) || !field(json, "id", id, sizeof id)) return;
   Lock::Phone* p = find(id);
   if (!p) return;
@@ -218,6 +241,12 @@ void arrived(const char* json) {
         }
         add({ "hello", "" }, *p);                                                             // tells the phone both names
         keepReplies();
+      } else if (good && p != &coming && !p->helper && !strcmp(m.m.action, "song")) {   // she shares her music, or stops
+        char k[48];
+        uint8_t new_[32];
+        if (!readField(words, "t", k, sizeof k)) {}
+        else if (Lock::keyFrom(k, new_)) { strcpy(songOf.id, p->id); memcpy(songOf.key, new_, 32); store.putBytes("song", &songOf, sizeof songOf); songSeen = 0; songWait = 0; }
+        else if (!strcmp(songOf.id, p->id)) noSong();
       } else if (good && p != &coming) {
         m.sent = min((int64_t)(n / 1000), (int64_t)time(nullptr));
         m.helper = p->helper;
@@ -378,6 +407,10 @@ void post() {
     { Guard g; calAskAt = millis(); calAsk = calGap = false; s = "{\"t\":\"cal?\",\"at\":" + String(calSince) + "}"; }
     if (esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true) < 0) calAsk = true;
   }
+  if (songOf.id[0] && awake_ && millis() - songAt >= songWait) {                      // while somebody may look at the screen
+    { Guard g; char k[Lock::BADGE]; Lock::keyText(songOf.key, k); s = String("{\"t\":\"song?\",\"id\":\"") + songOf.id + "\",\"k\":\"" + k + "\"}"; songAt = millis(); songWait = 120000; }
+    esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 0, 0, true);
+  }
   static Diary::Row r;
   if (xQueueReceive(calOut, &r, 0) == pdTRUE) {
     std::unique_ptr<char[]> c(new char[600]);
@@ -430,6 +463,7 @@ void run(void*) {
       Guard g;
       store.clear();
       cert = key = host = pageAt = "";
+      noSong();
       phoneCount = replies = count_ = 0;
       helper_ = -1;
       coming = {};
@@ -476,7 +510,9 @@ void Away::begin(const char* him, const char* her) {
   spoken = xQueueCreate(4, sizeof(Said));
   calIn = xQueueCreate(3, sizeof(Diary::Row));
   calOut = xQueueCreate(1, sizeof(Diary::Row));
+  songs = xQueueCreate(1, sizeof(Song));
   store.begin("away", false);
+  if (store.getBytesLength("song") == sizeof songOf) store.getBytes("song", &songOf, sizeof songOf);
   if (store.getBytesLength("cal") == sizeof calKey) store.getBytes("cal", calKey, sizeof calKey); else newCalendar();
   cert = store.getString("cert", "");
   key = store.getString("key", "");
@@ -557,6 +593,7 @@ bool Away::share(const Diary::Row& r) { return state_ == On && xQueueSend(calOut
 bool Away::shared(Diary::Row& r) { return xQueueReceive(calIn, &r, 0) == pdTRUE; }
 bool Away::freshCalendar() { return calNew.exchange(false); }
 void Away::askAll() { Guard g; calSince = 0; calAsk = true; }
+bool Away::song(Song& s) { return xQueueReceive(songs, &s, 0) == pdTRUE; }
 void Away::mood(bool awake) { awake_ = awake; }
 
 void Away::remove(int i) {

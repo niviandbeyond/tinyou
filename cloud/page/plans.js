@@ -25,10 +25,11 @@ const getDays = () => ask('me', 'readonly', s => s.get('days')).then(d => d || [
 async function syncDays() {
   if (!me || !me.last || syncing) return;
   if (!me.cal) { $('ds').textContent = 'Waiting for the desk screen. Until then, reminders stay on this phone.'; if (!askedKey) { askedKey = true; await send('hello'); } return; }      // added before the calendar was shared: the board says hello again, with the key
-  syncing = true; let full = false;
+  syncing = true; let full = false, late = false;
   try {
     for (let wait = days.filter(e => e.wait); ; wait = wait.slice(5)) {
       const put = await Promise.all(wait.slice(0, 5).map(async e => ({ id: e.id, v: e.v, c: await lockDay(me.cal, e.id, e.v, writeDay(e)), ...((e.gone || (!e.r && e.k)) && { old: 1 }) }))), r = await call('cal', { put });
+      if (r.status === 400 && put.length && !late && wait.some(e => e.v > Date.now() + DAY * .9)) { late = true; for (const e of days) if (e.wait && e.v > Date.now() + DAY * .9) e.v = Date.now(); await putDays(); wait = [...Array(5), ...days.filter(e => e.wait)]; continue; }      // made while this phone's clock was far ahead
       if (r.status === 400 && put.length) { $('ds').textContent = 'Not sent. Are the date and time on this phone right?'; return; }
       if (!r.ok) throw 0;
       const all = await r.json(); full ||= !!all.full;

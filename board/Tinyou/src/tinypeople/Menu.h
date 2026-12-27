@@ -17,7 +17,7 @@ struct MenuLists {
 
 class Menu {
  public:
-  enum Page : uint8_t { Start, Messages, Message1, Replies, Calendar, Month, Reminders, Wifi, Keys, Phones, PageCode, KeyCode, Remove, Write, OneDay, Pick, Form, Due };
+  enum Page : uint8_t { Start, Messages, Message1, Replies, Calendar, Month, Reminders, Wifi, Keys, Phones, PageCode, KeyCode, Remove, Write, OneDay, Pick, Form, Due, Listening };
   enum What : uint8_t { Nothing, Close, Say, Play, Reply, Tick, Join, Leave, Look, AddPhone, Aim, NewKey, DropPhone, Send, Keep, Drop, Done, Later };
   struct Wish { What what = Nothing; const char* id = nullptr; int number = 0; };    // id: for Play and Reply; number: for Tick and DropPhone, and the place in the diary for Keep (-1 = new), Drop, Done and Later. For Send 1 = it answers a message
   enum Net : uint8_t { Off, Joining, Joined, WrongPassword, NotFound, Failed, NoAddress, Weak, Unsupported };       // the same order as Home::State
@@ -38,6 +38,7 @@ class Menu {
     int helper = -1;                    // which of them is the Discord bot
     int near = -1;                      // networks found, -1 = still looking
     char nearName[NEAR][33];
+    const char *song = "", *singer = "", *songLink = "";     // what she plays now, "" = nothing
   } facts;
 
   Menu(const Character& who, const Font* fonts, const MenuLists& lists, const Plan& plan, const Log& log, const Diary& diary) : paper_(who, fonts), l_(lists), plan_(plan), log_(log), diary_(diary) {}
@@ -49,6 +50,11 @@ class Menu {
   bool busy() const { return typing() || page_ == Pick || page_ == Form; }        // something half finished would be lost
   void openDue(uint32_t now, int i) { open(now, Due); editing_ = i; }
   void saved(bool ok);                                   // after Keep: false = there was no room
+  const Paper& paper() const { return paper_; }
+  static const int SONG_X = 180, SONG_Y = 54, SONG = 120;                              // the sketch draws the code to the song here
+  static const int RIBBON = 200;                         // the widest it gets
+  int ribbon(uint8_t* to, int w = 0, int h = 0) const;   // the strip in the room: what she plays. Gives the width it needs; `to` null = only measure
+  static const uint16_t* ribbonColors();
   const Diary::Entry& entry() const { return draft_; }   // for Keep
   void openNewest(uint32_t now, const char* id);         // the newest message of this kind from her
   Page page() const { return page_; }
@@ -101,5 +107,5 @@ class Menu {
   int here(int i) const { return first_ + i; }
   void empty(const char* a, const char* b, const char* c = "");
   void button(int id, int x, int y, int w, const char* words, bool strong = true);
-  void start(); void messages(); void message(); void replies(); void calendar(); void month(); void reminders(); void wifi(); void keys(); void phones(); void codes(); void remove(); void oneDay(); void pick(); void form(); void due();
+  void start(); void messages(); void message(); void replies(); void calendar(); void month(); void reminders(); void wifi(); void keys(); void phones(); void codes(); void remove(); void oneDay(); void pick(); void form(); void due(); void listening();
 };

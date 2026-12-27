@@ -33,7 +33,7 @@ template <class Use> static bool follow(const uint8_t* pixels, const TpFrame& f,
   }
 }
 
-static void poke(uint8_t* p, uint8_t v) {
+void Player::poke(uint8_t* p, uint8_t v) {
   volatile uint32_t* w = (volatile uint32_t*)((uintptr_t)p & ~(uintptr_t)3);
   int shift = ((uintptr_t)p & 3) * 8;
   *w = (*w & ~(0xFFu << shift)) | (uint32_t)v << shift;
@@ -103,7 +103,7 @@ void Player::lay(const Part& p, uint16_t* line, int x0, int w, int y) {
 
 bool Player::setTop(const Top* t, int count) {
   size_t at = 0;
-  tops_ = 0;
+  tops_ = used_ = 0;
   if (!count) return true;
   bool kept;
   uint8_t* memory = bench(this, kept);
@@ -118,7 +118,22 @@ bool Player::setTop(const Top* t, int count) {
     top_[tops_++] = { &f, memory + at, who_.palettes + c.palette, { x, y, x + f.w, y + f.h }, 256 };
     at += n;
   }
+  used_ = at;
   return true;
+}
+
+uint8_t* Player::addTop(int x, int y, int w, int h, const uint16_t* palette) {
+  bool kept;
+  uint8_t* memory = bench(this, kept);
+  if (!kept) tops_ = used_ = 0;
+  if (!memory || tops_ == 5 || used_ + w * h > BENCH) return nullptr;
+  own_ = {};
+  own_.w = w;
+  own_.h = h;
+  top_[tops_++] = { &own_, memory + used_, palette, { x, y, x + w, y + h }, 256 };
+  uint8_t* to = memory + used_;
+  used_ += w * h;
+  return to;
 }
 
 bool Player::show(int clip, int frame, RowSink& out) {

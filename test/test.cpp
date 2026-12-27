@@ -296,7 +296,15 @@ static void menus() {
     if (r == 10) { g.add("text", m.facts.now, false, rand() % 2 ? "Home by 6? \xF0\x9F\x98\x98 \xF0\x9F\xA6\x84" : std::string(160, "W i"[rand() % 3]).c_str()); m.changed(); } if (r == 13) { m.facts.away = (Menu::Reach)(rand() % 7); m.facts.awayPhones = rand() % 9; m.changed(); } if (r == 11 && !(rand() % 9)) m.openNewest(t, "text"); if (r == 12 && !(rand() % 9) && y.count()) m.openDue(t, rand() % y.count());
     m.tap(rand() % 320, rand() % 240, t); look(); CHECK(strlen(m.password()) < 101);
   }
-  for (int k = Menu::Start; k <= Menu::Due; k++) CHECK(pages.count(k) || !printf("never came to page %d\n", k));
+  // what she plays: the page, and the strip in the room
+  { m.open(t, Menu::Listening); m.facts.song = m.facts.singer = m.facts.songLink = ""; m.changed(); look(); tap(160, 210); CHECK(m.take().what == Menu::Nothing); std::string big(80, 'W'), some = "A Song With Quite A Long Name (From Some Film) - Live At A Place Far Away From Home";
+    for (auto& s : { std::string("Yes"), std::string("Deja Vu (Live)"), some.substr(0, 80), big }) for (const char* by : { "", "Beyonce, Somebody", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW" }) for (const char* link : { "", "track/4cOdK2wGLETKBW3PvgPWqT" }) {
+      m.facts.song = s.c_str(); m.facts.singer = by; m.facts.songLink = link; m.open(t, Menu::Listening); look(); tap(160, 210); auto w = m.take(); CHECK(w.what == Menu::Send && w.number == 0 && strstr(m.words(), s.c_str() + (s.size() > 60 ? s.size() : 0)) && strlen(m.words()) <= 100); m.forgetTyped();
+      static Player player(CHARACTER); Player::Top top[3] = { { CHARACTER.find("say-heart"), 30, 208 }, { CHARACTER.find("say-talk"), 290, 208 }, { CHARACTER.find("say-menu"), 296, 24 } }; CHECK(player.setTop(top, 3)); int wide = m.ribbon(nullptr); CHECK(wide > 40 && wide <= Menu::RIBBON);
+      uint8_t* to = player.addTop(160 - wide / 2, 213, wide, 24, Menu::ribbonColors()); CHECK(to); if (to) { int k = m.ribbon(to, wide, 24); CHECK(k == wide); for (int i = 0; i < wide * 24; i++) CHECK(Player::peek(to + i) < 18); } player.redrawAll(); CHECK(player.show(CHARACTER.find("idle"), 3, panel) && panel.ok); panel.y = panel.end = 0;
+      if (getenv("SONG") && s == some.substr(0, 80) && *by == 'B' && *link) { FILE* f = fopen("/tmp/room.raw", "wb"); fwrite(panel.px, 2, 320 * 240, f); fclose(f); m.changed(); look(); f = fopen("/tmp/songpage.raw", "wb"); fwrite(panel.px, 2, 320 * 240, f); fclose(f); m.forgetTyped(); } }
+    m.facts.song = m.facts.singer = m.facts.songLink = ""; pages.insert(Menu::Listening); }
+  for (int k = Menu::Start; k <= Menu::Listening; k++) CHECK(pages.count(k) || !printf("never came to page %d\n", k));
 }
 
 int main(int, char** v) { history(); ahead(); diary(); menus(); messages(); plans(); holidays(); talking(); touching(); feelings(); rules(); pictures(v[1]); printf("%d checks, %d failed\n", checks, bad); return bad != 0; }
