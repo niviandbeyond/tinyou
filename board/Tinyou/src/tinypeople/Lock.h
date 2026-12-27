@@ -27,5 +27,6 @@ void keyText(const uint8_t key[32], char out[BADGE]);
 bool keyFrom(const char* text, uint8_t key[32]);         // the way back; false = that is no key
 bool sealShared(const uint8_t key[32], const char* id, uint64_t v, const uint8_t nonce[12], const char* words, char* out, size_t room);
 bool openShared(const uint8_t key[32], const char* id, uint64_t v, const char* locked, char* words, size_t room);
+bool openInPlace(const uint8_t key[32], const char* id, uint64_t v, char* locked, size_t& len);      // for something bigger: the content takes the place of the locked text, which needs two more letters of room
 uint64_t next(Phone& p, uint64_t now);                   // a number that was never used
 }

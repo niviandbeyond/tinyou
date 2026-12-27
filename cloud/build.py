@@ -14,8 +14,11 @@ files['qr.js'] = subprocess.run([at('node_modules/.bin/esbuild'), '--bundle', '-
 if os.environ.get('PAGE'):                                # a folder to look at or test the page from
     for n, b in files.items(): open(os.path.join(os.environ['PAGE'], n), 'wb').write(b)
 setup = read('setup.js').replace('/*FILES*/{}', json.dumps({n: base64.b64encode(b).decode() for n, b in files.items()}))
+jpeg = subprocess.run([at('node_modules/.bin/esbuild'), '--bundle', '--minify', '--format=iife', '--global-name=jpeg', '--platform=node', '--legal-comments=inline'], input=b"import decode from 'jpeg-js/lib/decoder.js';export default decode;", cwd=HERE, capture_output=True, check=True).stdout.decode()
+post = read('post.js') + read('cover.js').split("if (typeof module")[0] + jpeg
+if os.environ.get('PAGE'): open(os.path.join(os.environ['PAGE'], '_post.js'), 'w', encoding='utf-8').write(post)      # for the test
 out = read('stack.yaml')
-for mark, code in (('@POST@', read('post.js')), ('@SETUP@', setup)): out = re.sub(r'^( *)' + mark + '$', lambda m: '\n'.join(m[1] + l if l else '' for l in code.rstrip('\n').split('\n')), out, flags=re.M)
+for mark, code in (('@POST@', post), ('@SETUP@', setup)): out = re.sub(r'^( *)' + mark + '$', lambda m: '\n'.join(m[1] + l if l else '' for l in code.rstrip('\n').split('\n')), out, flags=re.M)
 import hashlib
 out = out.replace('@VERSION@', hashlib.sha256(setup.encode()).hexdigest()[:12])
 open(sys.argv[1], 'w', encoding='utf-8').write(out); print(len(out), 'bytes of 1,000,000')

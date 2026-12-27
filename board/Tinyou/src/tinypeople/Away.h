@@ -34,7 +34,9 @@ bool shared(Diary::Row& r);                              // the next one that ca
 bool freshCalendar();                                    // true once when the calendar in AWS is a new, empty one
 void askAll();                                           // send everything again
 // What she is listening to. Her phone gives the board a key; with it the post office may ask Spotify, only while the board asks.
-struct Song { char title[81], by[61], link[40]; };          // link = what comes after open.spotify.com/; title "" = nothing plays
+struct Song { char title[81], by[61], link[40]; bool cover; };          // link = what comes after open.spotify.com/; title "" = nothing plays
+static const int COVER = 32 + 800;                       // 16 colours, then 40 x 40 places of half a byte
+bool cover(uint8_t to[COVER]);                           // of the song that has one
 bool song(Song& s);                                      // true when something new is known
 void mood(bool awake);                                   // told to the helper when it asks how the board is
 }

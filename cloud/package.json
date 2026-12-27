@@ -1,1 +1,1 @@
-{"name":"tinyou-cloud","private":true,"scripts":{"build":"python3 build.py tinyou-aws.yaml","test":"node test/post.test.js"},"dependencies":{"qr":"0.7.2"},"devDependencies":{"esbuild":"0.28.2"}}
+{"name":"tinyou-cloud","private":true,"scripts":{"build":"python3 build.py tinyou-aws.yaml","test":"node test/post.test.js"},"dependencies":{"jpeg-js":"0.4.4","qr":"0.7.2"},"devDependencies":{"esbuild":"0.28.2"}}

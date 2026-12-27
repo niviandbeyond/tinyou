@@ -50,11 +50,10 @@ class Menu {
   bool busy() const { return typing() || page_ == Pick || page_ == Form; }        // something half finished would be lost
   void openDue(uint32_t now, int i) { open(now, Due); editing_ = i; }
   void saved(bool ok);                                   // after Keep: false = there was no room
-  const Paper& paper() const { return paper_; }
   static const int SONG_X = 180, SONG_Y = 54, SONG = 120;                              // the sketch draws the code to the song here
-  static const int RIBBON = 200;                         // the widest it gets
-  int ribbon(uint8_t* to, int w = 0, int h = 0) const;   // the strip in the room: what she plays. Gives the width it needs; `to` null = only measure
-  static const uint16_t* ribbonColors();
+  static const int DISC = 46;                            // the round button in the room while she plays something
+  static void disc(uint8_t* to, const uint8_t* cover);
+  static const uint16_t* discColors(const uint8_t* colors);
   const Diary::Entry& entry() const { return draft_; }   // for Keep
   void openNewest(uint32_t now, const char* id);         // the newest message of this kind from her
   Page page() const { return page_; }

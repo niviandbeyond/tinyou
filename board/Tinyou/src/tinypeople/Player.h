@@ -16,6 +16,7 @@ class Player {
   // Up to 4 small pictures that stay on top of every clip. x and y are their middles. Call redrawAll() and show() afterwards.
   struct Top { int clip; int x, y; };
   static const int BENCH = 26000;
+  static const int COVER = 40;                           // a song's cover is this wide and high, with 16 colours
   // One piece of memory for unpacked pictures: a sign, or the buttons, or the menu's icons. They are never on the screen together,
   // so whoever starts takes it over. `kept` = nobody else had it since `who` last did. Null = no memory.
   // On the ESP32 it lies in memory that can only be read and written in whole words (see Player.cpp), so always use peek().

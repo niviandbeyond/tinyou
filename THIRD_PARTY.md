@@ -13,7 +13,8 @@ Not in this repository, but used when you build it:
 |---|---|---|
 | [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) | The emoji on the screen | SIL Open Font License 1.1 |
 | [qr](https://github.com/paulmillr/qr) | Reads the code with the phone's camera; built into the page | MIT or Apache 2.0 |
-| [esbuild](https://github.com/evanw/esbuild) | Packs `qr` | MIT |
+| [jpeg-js](https://github.com/jpeg-js/jpeg-js) | Reads a song's cover; built into the post office | BSD 3-Clause, with parts under Apache 2.0 |
+| [esbuild](https://github.com/evanw/esbuild) | Packs `qr` and `jpeg-js` | MIT |
 | [miniz](https://github.com/richgel999/miniz) | Unpacks pictures; built into the ESP32, and used by the test | MIT |
 | [Arduino core for ESP32](https://github.com/espressif/arduino-esp32) | The board's system | LGPL 2.1, with parts under Apache 2.0 |
 | [Playwright](https://github.com/microsoft/playwright) | Tests and setup cards | Apache 2.0 |

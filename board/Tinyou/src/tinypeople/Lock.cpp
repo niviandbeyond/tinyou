@@ -127,6 +127,23 @@ bool Lock::openShared(const uint8_t key[32], const char* id, uint64_t v, const c
   return ok;
 }
 
+bool Lock::openInPlace(const uint8_t key[32], const char* id, uint64_t v, char* s, size_t& len) {
+  size_t n = strlen(s);
+  char with[56];
+  for (size_t i = 0; i < n; i++) if (s[i] == '-') s[i] = '+'; else if (s[i] == '_') s[i] = '/';
+  while (n % 4) s[n++] = '=';
+  uint8_t* b = (uint8_t*)s;
+  if (mbedtls_base64_decode(b, n, &len, b, n) || len < 29) return false;               // each three bytes are written after their four letters were read
+  len -= 28;
+  int k = sharedTerms(with, sizeof with, id, v);
+  mbedtls_gcm_context g;
+  mbedtls_gcm_init(&g);
+  bool ok = !mbedtls_gcm_setkey(&g, MBEDTLS_CIPHER_ID_AES, key, 256) && !mbedtls_gcm_auth_decrypt(&g, len, b, 12, (const uint8_t*)with, k, b + 12 + len, 16, b + 12, b + 12);
+  mbedtls_gcm_free(&g);
+  if (ok) memmove(b, b + 12, len);
+  return ok;
+}
+
 // Messages can overtake each other on the way, so the newest eight numbers are remembered instead of only the last.
 static int oldest(const Lock::Phone& p) { int k = 0; for (int i = 1; i < 8; i++) if (p.seen[i] < p.seen[k]) k = i; return k; }
 bool Lock::fresh(const Phone& p, uint64_t n) {

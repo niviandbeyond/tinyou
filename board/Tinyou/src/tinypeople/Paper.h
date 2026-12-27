@@ -25,8 +25,6 @@ class Paper {
   void hot(int id, int x, int y, int w, int h);                                      // a place that can be tapped
   int at(int x, int y) const;                                                        // its id, or -1
   bool has(const char* clip) const { return who_.find(clip) >= 0; }
-  // The letters alone, for a strip on top of the room: each place gets 1 (nothing) to 16 (ink). Gives the width; `to` null = only measure.
-  int stamp(int font, const char* s, int room, uint8_t* to = nullptr, int w = 0, int h = 0, int x = 0) const;
   int width(int font, const char* s, int n = 9999) const;
   bool draw(RowSink& out, int y0 = 0, int y1 = H);                                   // false = something did not fit on the page
   bool full() const { return full_; }
@@ -46,6 +44,5 @@ class Paper {
   bool full_ = false;
   uint16_t back_ = 0;
   Item* add(Kind k, int x, int y, int w, int h, uint16_t color);
-  size_t fit(int font, const char* s, int room, bool& cut) const;                     // how many letters fit
   const Glyph& glyph(int font, const char*& s) const;
 };

@@ -85,7 +85,8 @@ int main() {
     else if (w == "finish") { int i = atoi(a.c_str()); Away::said("done", diary.entry(i).text); diary.done(i, today()); say("ok"); }
     else if (w == "erase") { diary.remove(atoi(a.c_str())); say("ok"); }
     else if (w == "askall") { Away::askAll(); say("ok"); }
-    else if (w == "song") { static Away::Song s; say(Away::song(s) ? std::string("SONG ") + s.title + "|" + s.by + "|" + s.link : "SAME"); }
+    else if (w == "song") { static Away::Song s; say(Away::song(s) ? std::string("SONG ") + s.title + "|" + s.by + "|" + s.link + (s.cover ? " cover" : "") : "SAME"); }
+    else if (w == "cover") { uint8_t c[Away::COVER]; char h[3]; std::string x; Away::cover(c); for (uint8_t b : c) { snprintf(h, 3, "%02x", b); x += h; } say("COVER " + x); }
     else if (w == "mood") { Away::mood(a == "1"); say("ok"); }
     else if (w == "say") { size_t s = a.find(' '); Away::said(a.substr(0, s).c_str(), s == std::string::npos ? "" : a.c_str() + s + 1); say("ok"); }
     else if (w == "take") { Message m; int64_t t; bool h; if (Away::take(m, t, h)) say(std::string(h ? "HELPER " : "GOT ") + m.action + " " + std::to_string(t) + (m.text[0] ? std::string(" ") + m.text : "")); else say("NONE"); }

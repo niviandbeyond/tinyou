@@ -79,6 +79,8 @@ uint32_t calAskAt = 0;
 std::atomic<bool> calNew{false};
 struct { char id[9]; uint8_t key[32]; } songOf = {};                        // whose music, and the key to her sign-in at the post office
 uint64_t songSeen = 0;
+char coverOf[13] = "";                                                      // which cover is kept below, so it comes only once
+uint8_t coverNow[Away::COVER];
 uint32_t songAt = 0, songWait = 0;                                          // when it was asked for, and how long until the next time
 int early[8], earlyAt = 0;                                                  // answers that came before their ticket was written down
 std::atomic<int> state_{Away::Off};
@@ -185,7 +187,7 @@ void entry(const char* json, char* c, size_t room) {
 
 // What she plays. The post office answers only when it was asked.
 void song(const char* json, char* c, size_t room, char* words, size_t most) {
-  char id[12], v[24], n[12];
+  char id[12], v[24], n[16];
   static Away::Song s;
   if (!field(json, "id", id, sizeof id) || strcmp(id, songOf.id)) return;
   if (field(json, "off", n, sizeof n)) { Serial.println("[song] no longer shared"); return noSong(); }      // she turned it off
@@ -196,17 +198,36 @@ void song(const char* json, char* c, size_t room, char* words, size_t most) {
   songSeen = at;
   s = {};
   int left = readField(words, "left", n, sizeof n) ? atoi(n) : 0;
-  if (readField(words, "t", s.title, sizeof s.title)) { readField(words, "by", s.by, sizeof s.by); readField(words, "u", s.link, sizeof s.link); songWait = min(max(left + 2, 5), 30) * 1000; }
+  if (readField(words, "t", s.title, sizeof s.title)) { readField(words, "by", s.by, sizeof s.by); readField(words, "u", s.link, sizeof s.link); s.cover = coverOf[0] && readField(words, "a", n, sizeof n) && !strcmp(n, coverOf); songWait = min(max(left + 2, 5), 30) * 1000; }
   else { s = {}; songWait = 20000; }
   if (s.title[0] || !readField(words, "w", n, sizeof n)) strcpy(n, s.title[0] ? "one plays" : "quiet");
   Serial.printf("[song] %s\n", n);                                                  // never which
   xQueueOverwrite(songs, &s);
 }
 
-void arrived(const char* json) {
+// The cover of her song, before the song itself: 12 letters that name it, then what Away::COVER says.
+void cover(char* json) {
+  char id[12], v[24], with[16];
+  if (!field(json, "id", id, sizeof id) || strcmp(id, songOf.id) || !field(json, "v", v, sizeof v)) return;
+  char* c = strstr(json, "\"c\":\"");
+  if (!c) return;
+  c += 5;
+  char* end = strchr(c, '"');
+  uint64_t at = strtoull(v, nullptr, 10);
+  size_t len;
+  if (!end || end[1] != '}') return;                                                 // it is the last field, so there is room behind it
+  *end = 0;
+  snprintf(with, sizeof with, "%s-art", id);
+  if (at <= songSeen || !Lock::openInPlace(songOf.key, with, at, c, len) || len != 12 + sizeof coverNow) return;
+  memcpy(coverOf, c, 12);
+  memcpy(coverNow, c + 12, sizeof coverNow);
+}
+
+void arrived(char* json) {
   char t[8], id[12], num[24];
   static char c[Lock::LOCKED + 1], words[Lock::LOCKED];                               // only the MQTT task comes here, and its stack is small
   if (field(json, "t", t, sizeof t) && !strcmp(t, "cal")) return entry(json, c, sizeof c);
+  if (!strcmp(t, "art")) return cover(json);
   if (!strcmp(t, "song")) return song(json, c, sizeof c, words, sizeof words);
   if (!field(json, "t", t, sizeof t) || !field(json, "id", id, sizeof id)) return;
   Lock::Phone* p = find(id);
@@ -412,7 +433,7 @@ void post() {
     if (esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true) < 0) calAsk = true;
   }
   if (songOf.id[0] && awake_ && millis() - songAt >= songWait) {                      // while somebody may look at the screen
-    { Guard g; char k[Lock::BADGE]; Lock::keyText(songOf.key, k); s = String("{\"t\":\"song?\",\"id\":\"") + songOf.id + "\",\"k\":\"" + k + "\"}"; songAt = millis(); songWait = 30000; Serial.println("[song] asks"); }
+    { Guard g; char k[Lock::BADGE]; Lock::keyText(songOf.key, k); s = String("{\"t\":\"song?\",\"id\":\"") + songOf.id + "\",\"k\":\"" + k + "\",\"a\":\"" + coverOf + "\"}"; songAt = millis(); songWait = 30000; Serial.println("[song] asks"); }
     esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 0, 0, true);
   }
   static Diary::Row r;
@@ -597,6 +618,7 @@ bool Away::share(const Diary::Row& r) { return state_ == On && xQueueSend(calOut
 bool Away::shared(Diary::Row& r) { return xQueueReceive(calIn, &r, 0) == pdTRUE; }
 bool Away::freshCalendar() { return calNew.exchange(false); }
 void Away::askAll() { Guard g; calSince = 0; calAsk = true; }
+bool Away::cover(uint8_t to[COVER]) { Guard g; memcpy(to, coverNow, COVER); return coverOf[0]; }
 bool Away::song(Song& s) { return xQueueReceive(songs, &s, 0) == pdTRUE; }
 void Away::mood(bool awake) { awake_ = awake; }
 

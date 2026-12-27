@@ -18,7 +18,7 @@ It runs on an ESP32 board with a 2.8 inch touch screen. The phone needs no app f
 | **Messages** | Ready-made ones that the figure acts out, and typed ones, both ways, in English letters with about 90 emoji. The newest 40 stay on the board |
 | **Calendar** | Shared by the board and the phones. Add a reminder on either side: once, every week or every year. When one of you finishes it, the other is told and it is ticked everywhere. AWS keeps it locked and cannot read it |
 | **Festivals and holidays** | The figure celebrates festivals and stays home on public holidays. Days follow rules (the first Monday in September, two days before Easter) or a list, and can be moved or left out on the phone |
-| **Music** | Optional. She signs in to Spotify on her phone page and shares what plays now. The board shows the song at the figure's feet; a tap opens it with a code to scan. Her phone shows while it is on, and she can stop it there |
+| **Music** | Optional. She signs in to Spotify on her phone page and shares what plays now. The board shows its cover in a small circle; a tap opens the title with a code to scan. Her phone shows while it is on, and she can stop it there |
 | **On the board** | Menu for messages, calendar, reminders, Wi-Fi and phones |
 | **From anywhere** | Through your own AWS account, locked from end to end |
 | **Discord** | A Raspberry Pi can run a small bot: a private channel sends hearts, reminders and short notes, and shows what is tapped on the board as an answer. Typed answers never go to Discord |

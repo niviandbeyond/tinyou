@@ -80,6 +80,15 @@ const noSong = v => db.send(new DeleteCommand({ TableName: TABLE, Key: NOW, Cond
 const web = (u, o) => fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(4000), ...o });      // the answer with a new sign-in gets longer: when it is lost, so is the sign-in
 // The screen has English letters only.
 const plain = (s, most) => { let t = String(s || '').normalize('NFKD').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2010-\u2015]/g, '-').replace(/[^ -~]/g, '').replace(/\(\s*\)|\[\s*\]/g, '').replace(/\s+/g, ' ').trim(); if (!/[A-Za-z0-9]/.test(t)) t = ''; return t.length > most ? t.slice(0, most - 3).trim() + '...' : t; };
+// The cover goes ahead, once for each: only when the board has another one. Gives its name, or nothing.
+async function sendCover(e, k, item) {
+  const all = (item.album || item).images || [], u = all.filter(i => /^https:\/\/i\.scdn\.co\/image\/[0-9a-f]{20,60}$/.test(i?.url) && !(i.width < 40)).sort((a, b) => (a.width || 999) - (b.width || 999))[0]?.url;
+  if (!u || typeof e.a !== 'string' || typeof jpeg === 'undefined') return;
+  const name = u.slice(-12); if (e.a === name) return name;
+  const r = await web(u, { signal: AbortSignal.timeout(1500) }), b = r.status === 200 && Buffer.from(await r.arrayBuffer()); if (!b || b.length > 300000) return;
+  const at = Date.now(); await toBoard({ t: 'art', id: e.id, v: at, c: lockWith(k, e.id + '-art', at, Buffer.concat([Buffer.from(name), smallCover(b, jpeg.default)])) });
+  return name;
+}
 async function playing(e) {
   const end = () => toBoard({ t: 'song', id: e.id, off: 1 }), row = await song();
   if (!row || row.id !== e.id || row.no) return end();
@@ -107,10 +116,11 @@ async function playing(e) {
     const by = plain(i.artists ? i.artists.map(a => a.name).join(', ') : i.show?.name, 60), kind = i.type === 'episode' ? 'episode' : 'track';
     words.push('t=' + encodeURIComponent(plain(i.name, 80) || (kind === 'track' ? 'A song' : 'A podcast')), 'left=' + Math.min(9999, Math.max(0, Math.round((i.duration_ms - p.progress_ms) / 1000) || 0)));
     if (by) words.push('by=' + encodeURIComponent(by)); if (/^[A-Za-z0-9]{10,30}$/.test(i.id || '')) words.push(`u=${kind}/${i.id}`);
+    const a = await sendCover(e, k, i).catch(x => console.warn('cover', x.name)); if (a) words.push('a=' + a);
   }
   else words.push('w=' + (r.status === 204 ? 'nothing' : p.item ? 'paused' : 'unknown'));                  // why it is quiet, for the board's cable
   if ((await song())?.id !== e.id) return end();                                           // she turned it off meanwhile
-  const at = Date.now(); await toBoard({ t: 'song', id: e.id, v: at, c: lockWith(k, e.id, at, words.join('&')) });
+  const at = Date.now() + 1; await toBoard({ t: 'song', id: e.id, v: at, c: lockWith(k, e.id, at, words.join('&')) });
 }
 
 // ---- what the board says ----

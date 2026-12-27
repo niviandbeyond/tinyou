@@ -46,39 +46,14 @@ int Paper::width(int font, const char* s, int n) const {
   return (w + 3) / 4;
 }
 
-size_t Paper::fit(int font, const char* s, int room, bool& cut) const {
+void Paper::text(int x, int y, int font, const char* s, uint16_t color, Align align, int room) {
   size_t n = strlen(s);
-  cut = width(font, s) > room;
+  bool cut = width(font, s) > room;
   if (cut) {
     int more = width(font, "\xE2\x80\xA6");
     while (n && ((s[n] & 0xC0) == 0x80 || width(font, s, n) + more > room)) n--;
     while (n && s[n - 1] == ' ') n--;
   }
-  return n;
-}
-
-int Paper::stamp(int font, const char* s, int room, uint8_t* to, int w, int h, int x) const {
-  bool cut;
-  const char* end = s + fit(font, s, room, cut);
-  int at = 0;
-  auto put = [&](const char*& c) {
-    const Glyph& g = glyph(font, c);
-    for (int gy = 0; to && gy < g.h; gy++) for (int gx = 0; gx < g.w; gx++) {
-      int p = gy * g.w + gx, b = fonts_[font].pixels[g.at + p / 2], px = x + at / 4 + g.x + gx, py = (h - fonts_[font].line) / 2 + g.y + gy;
-      b = p & 1 ? b & 15 : b >> 4;
-      if (b && px >= 0 && px < w && py >= 0 && py < h) Player::poke(to + py * w + px, 1 + b);
-    }
-    at += g.step;
-  };
-  while (s < end) put(s);
-  const char* dots = "\xE2\x80\xA6";
-  if (cut) put(dots);
-  return (at + 3) / 4;
-}
-
-void Paper::text(int x, int y, int font, const char* s, uint16_t color, Align align, int room) {
-  bool cut;
-  size_t n = fit(font, s, room, cut);
   if (wordsUsed_ + n + 4 > WORDS) { full_ = true; return; }
   char* to = words_ + wordsUsed_;
   memcpy(to, s, n);

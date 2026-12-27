@@ -269,11 +269,11 @@ static void say(const TalkReply& r, uint32_t now, bool answer) {
   brain.react(r.does, now);
 }
 
-// What she listens to, on a strip at her feet, between the two buttons. A tap on it opens the page with the song.
+// What she listens to, as a round button with the cover. A tap on it opens the page with the song.
 static Away::Song song;
 static uint32_t songAt = 0;                            // when it was last heard of
-static int songWide = 0;                               // the strip on the screen, 0 = none
-static const int SONG_Y = 213, SONG_H = 24;
+static bool songShown = false;                         // the button is on the screen
+static const int SONG_X = 30, SONG_Y = 154;            // its middle, above the heart
 static bool hearSong(uint32_t now) {                   // true = it is another one than before
   static Away::Song s;
   if (Away::song(s)) {
@@ -292,7 +292,7 @@ static void touched(uint32_t now) {
   int x = 0, y = 0;
   if (touchMap.ready()) touchMap.find(touch.rawX(), touch.rawY(), x, y);
   if (touchMap.ready() && tapped && talk.onMenu(x, y)) return go(View::Pages, now);
-  if (touchMap.ready() && tapped && songWide && brain.resting() && abs(x - 160) <= min(songWide / 2 + 6, 88) && y > SONG_Y - 14) { go(View::Pages, now); return menu->open(now, Menu::Listening); }
+  if (touchMap.ready() && tapped && songShown && brain.resting() && x < SONG_X + 32 && y > SONG_Y - 32 && y < SONG_Y + 27) { go(View::Pages, now); return menu->open(now, Menu::Listening); }
   bool button = touchMap.ready() && talk.over(x, y);
   brain.rub(touch.rubbing() && !button, now);
   if (!(tapped || (button && touch.let()))) return;
@@ -322,11 +322,12 @@ static bool buttons(uint32_t now) {
   int n = talk.pieces(p);
   for (int i = 0; i < n; i++) { char name[24]; snprintf(name, sizeof name, "say-%s", p[i].clip); top[i] = { CHARACTER.find(name), p[i].x, p[i].y }; }
   if (!player.setTop(top, n)) Serial.println("No room for the buttons");
-  songWide = 0;
+  songShown = false;
   if (n == 3 && song.title[0]) {
-    int w = menu->ribbon(nullptr);
-    uint8_t* to = player.addTop(160 - w / 2, SONG_Y, w, SONG_H, Menu::ribbonColors());
-    if (to) { menu->ribbon(to, w, SONG_H); songWide = w; }
+    uint8_t art[Away::COVER];
+    bool have = song.cover && Away::cover(art);
+    uint8_t* to = player.addTop(SONG_X - Menu::DISC / 2, SONG_Y - Menu::DISC / 2, Menu::DISC, Menu::DISC, Menu::discColors(have ? art : nullptr));
+    if (to) { Menu::disc(to, have ? art + 32 : nullptr); songShown = true; }
   }
   player.redrawAll();
   return true;

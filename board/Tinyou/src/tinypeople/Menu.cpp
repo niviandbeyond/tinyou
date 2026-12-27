@@ -675,23 +675,22 @@ void Menu::listening() {
   button(LIKE, 12, 188, 296, s);
 }
 
-int Menu::ribbon(uint8_t* to, int w, int h) const {                       // a note, then the title and who sings
+void Menu::disc(uint8_t* to, const uint8_t* cover) {                      // a light ring with the cover in it, or a note
   static const char* const NOTE[] = { "...####", "...####", "...#..#", "...#..#", "...#...", "...#...", ".###...", "####...", "####...", ".##...." };
-  char s[160];
-  snprintf(s, sizeof s, *facts.singer ? "%s \xC2\xB7 %s" : "%s", facts.song, facts.singer);
-  if (!to) return 26 + paper_.stamp(SMALL, s, RIBBON - 36) + 10;
-  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {               // round ends
-    int r = h / 2, dx = x < r ? r - x : x >= w - r ? x - (w - r - 1) : 0, dy = y < r ? r - y : y - r + 1;
-    Player::poke(to + y * w + x, dx && dx * dx + dy * dy > r * r + r ? 0 : 1);
+  const int C = Player::COVER, EDGE_ = (DISC - C) / 2;
+  for (int y = 0; y < DISC; y++) for (int x = 0; x < DISC; x++) {
+    int dx = 2 * x - DISC + 1, dy = 2 * y - DISC + 1, far = dx * dx + dy * dy, cx = x - EDGE_, cy = y - EDGE_, v = far > DISC * DISC ? 0 : 17;
+    if (v && cover && far <= C * C) v = 1 + (cover[(cy * C + cx) / 2] >> (cx & 1 ? 0 : 4) & 15);
+    int nx = x - (DISC - 14) / 2, ny = y - (DISC - 20) / 2;
+    if (!cover && nx >= 0 && nx < 14 && ny >= 0 && ny < 20 && NOTE[ny / 2][nx / 2] == '#') v = 1;
+    Player::poke(to + y * DISC + x, v);
   }
-  for (int y = 0; y < 10; y++) for (int x = 0; x < 7; x++) if (NOTE[y][x] == '#') Player::poke(to + (y + (h - 10) / 2) * w + x + 11, 17);
-  return 26 + paper_.stamp(SMALL, s, RIBBON - 36, to, w, h, 26) + 10;
 }
 
-const uint16_t* Menu::ribbonColors() {                                    // see Paper::stamp()
+const uint16_t* Menu::discColors(const uint8_t* colors) {                 // 16 of them, two bytes each; or none for the note
   static uint16_t c[18];
-  for (int i = 1; i < 17; i++) c[i] = Paper::rgb(255 + (59 - 255) * (i - 1) / 15, 250 + (36 - 250) * (i - 1) / 15, 240 + (23 - 240) * (i - 1) / 15);
-  c[17] = RED;
+  for (int i = 0; i < 16; i++) c[i + 1] = colors ? colors[2 * i] << 8 | colors[2 * i + 1] : RED;
+  c[17] = CARD;
   return c;
 }
 
