@@ -1,5 +1,5 @@
 // The whole way on one computer: the board's real code (desk/), the real post office and the real page in Chromium, with AWS itself played by this file.
-//   PAGE=/tmp/page DESK=/tmp/desk node test/post.test.js          first: PAGE=/tmp/page python3 build.py /tmp/out.yaml, and compile desk/ (see README)
+//   PAGE=/tmp/page DESK=/tmp/desk node test/post.test.js          first: ADDONS=test/addons.json PAGE=/tmp/page python3 build.py /tmp/out.yaml, and sh test/desk/build.sh /tmp/desk
 const crypto = require('crypto'), http = require('http'), fs = require('fs'), path = require('path'), Module = require('module'), { spawn, execFileSync } = require('child_process'), readline = require('readline');
 const { PAGE, DESK, SHOTS } = process.env;
 const WORDS = new Function(fs.readFileSync(path.join(PAGE, 'words.js'), 'utf8') + 'return WORDS')();
@@ -59,9 +59,8 @@ const api = http.createServer((q, r) => {
 const site = http.createServer((q, r) => {
   const n = q.url.slice(1).split('?')[0] || 'index.html', pub = JSON.parse(pushKey);
   if (n === 'config.js') { r.writeHead(200, { 'content-type': 'text/javascript' }); return r.end('self.TINYOU=' + JSON.stringify({ api: apiUrl, push: Buffer.concat([Buffer.from([4]), Buffer.from(pub.x, 'base64url'), Buffer.from(pub.y, 'base64url')]).toString('base64url') })); }
-  if (n === 'words.js') { r.writeHead(200, { 'content-type': 'text/javascript' }); return r.end(fs.readFileSync(path.join(PAGE, n), 'utf8').replace('SPOTIFY=""', 'SPOTIFY="' + 'ab12'.repeat(8) + '"')); }
   if (!fs.existsSync(path.join(PAGE, n))) { r.writeHead(404); return r.end(); }
-  r.writeHead(200, { 'content-type': TYPES[n.split('.').pop()], 'content-security-policy': csp.replace('${Api}', apiUrl) }); r.end(fs.readFileSync(path.join(PAGE, n)));
+  r.writeHead(200, { 'content-type': TYPES[n.split('.').pop()], 'content-security-policy': csp.replace('${Api} @MUSIC@', apiUrl + ' https://accounts.spotify.com') }); r.end(fs.readFileSync(path.join(PAGE, n)));
 });
 const open = s => new Promise(ok => s.listen(0, '127.0.0.1', () => ok('http://127.0.0.1:' + s.address().port)));
 
@@ -244,9 +243,9 @@ class Desk {
   const third = (await desk.ask('pair')).slice(5); await page.evaluate(c => pairWith(c), third); await wait(async () => (await desk.state()).n === 1, 'a new code works'); await desk.ask('remove 0'); await wait(() => !rows.get('phone\n' + third.slice(7, 15)), 'removed on the board');
   await page.evaluate(() => { me.since = 0; return look(); }); ok(/removed/.test(await page.textContent('#pe')), 'the phone is told'); ok(await page.evaluate(() => getMe().then(x => x === undefined)), 'and forgets its keys');
 
-  // The Pi: Discord, the bot's own code (pi/), the post office and the board. PY = a Python that has discord.py and cryptography
+  // The Pi: Discord, the bot's own code (addons/discord/), the post office and the board. PY = a Python that has discord.py and cryptography
   if (process.env.PY) {
-    const nurse = c => { const p = spawn(process.env.PY, [path.join(__dirname, '../../pi/test/drive.py'), JSON.stringify({ page: pageUrl, code: c }), dir]), all = []; p.stderr.on('data', d => process.stderr.write(d)); readline.createInterface({ input: p.stdout }).on('line', l => { if (process.env.LOUD) console.log(l); all.push(l[0] === '{' ? JSON.parse(l) : { what: 'print', text: l }); }); return { p, all, in: o => p.stdin.write(JSON.stringify(o) + '\n') }; };
+    const nurse = c => { const p = spawn(process.env.PY, [path.join(__dirname, '../../addons/discord/test/drive.py'), JSON.stringify({ page: pageUrl, code: c }), dir]), all = []; p.stderr.on('data', d => process.stderr.write(d)); readline.createInterface({ input: p.stdout }).on('line', l => { if (process.env.LOUD) console.log(l); all.push(l[0] === '{' ? JSON.parse(l) : { what: 'print', text: l }); }); return { p, all, in: o => p.stdin.write(JSON.stringify(o) + '\n') }; };
     const now = t => new Promise(r => setTimeout(r, t)), next = (x, what, f = () => true) => wait(() => { const i = x.all.findIndex(m => m.what === what && f(m)); return i >= 0 && x.all.splice(i, 1)[0]; }, 'the bot: ' + what + ' ' + f);
     await desk.ask('mood 1'); const c4 = (await desk.ask('pair')).slice(5); await page.evaluate(c => pairWith(c), c4); await wait(async () => (await desk.state()).n === 1, 'her phone is there too');
     const hc = (await desk.ask('pair helper')).slice(5); await desk.ask('unpair'); let pi = nurse(hc); await wait(async () => (await desk.state()).n === 2, 'the Pi is added, though a page was left meanwhile'); await next(pi, 'print', m => m.text === 'tinyou is linked');

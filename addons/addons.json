@@ -1,0 +1,5 @@
+{
+  "note": "The parts that are left out until you ask for them. Copy this file to mine/addons.json, change it there and build again. What each one does is in addons/README.md.",
+  "spotify": {"client_id": "", "cover": false},
+  "discord": false
+}

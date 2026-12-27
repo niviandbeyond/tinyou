@@ -8,7 +8,8 @@
 namespace Away {
 enum State { Off, NoWifi, Joining, Connecting, On, WrongCode, Failed };
 
-void begin(const char* him, const char* her);            // the two names, told only to the phones, locked
+enum Music { NoMusic, Titles, Covers };                  // what the board may ask of Spotify
+void begin(const char* him, const char* her, Music music);      // the two names, told only to the phones, locked
 bool join(const String& code);                           // the line from the setup page; false = it cannot be one
 void leave();                                            // forgets AWS and every phone added for it
 State state();

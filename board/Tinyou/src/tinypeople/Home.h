@@ -7,11 +7,12 @@
 namespace Home {
 enum State { Off, Joining, Joined, WrongPassword, NotFound, Failed, NoAddress, Weak, Unsupported };
 
-void begin(const char* timezone);                       // POSIX text, for example "CET-1CEST,M3.5.0,M10.5.0/3"
+void begin(const char* timezone);                       // POSIX text, for example "CET-1CEST,M3.5.0,M10.5.0/3". Used until a phone has told its own
+void zone(const String& timezone);                      // from now on, also after a new start. Anything that cannot be one changes nothing
 // Every call may come from any task.
 void tick();                                            // call often
 bool join(const String& name, const String& password);  // false = cannot be a network; the old one stays until the new one works
-void leave();                                           // forgets the network
+void leave(bool all = false);                           // forgets the network; all = the time zone too
 State state();
 int signal();                                           // dBm when it was last heard, 0 = not heard
 int reason();                                           // why it was last refused: a number from WiFiType.h, 0 = no refusal

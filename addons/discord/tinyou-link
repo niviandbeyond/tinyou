@@ -88,7 +88,7 @@ def ask(path, seconds=90):
         os.close(fd)
 
 
-WRONG = {"silent": "The screen did not answer. It needs its newest program first.", "wait": "The screen is not connected to AWS. Check its Wi-Fi page, then run this again.",
+WRONG = {"silent": "The screen did not answer. It needs a program that was built with the Discord add-on.", "wait": "The screen is not connected to AWS. Check its Wi-Fi page, then run this again.",
          "full": "Eight phones are added already. Remove one on the screen first.", "gone": "The cable came loose. Run this again.", "busy": "Another program is using the cable. Close it, then run this again."}
 
 

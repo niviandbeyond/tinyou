@@ -10,7 +10,7 @@ const cards = {
   join: `<div class=side><div class=n>1</div><h1>Join</h1><p>Scan with your phone camera.</p></div><div class=qr></div>`,
   open: `<div class=side><div class=n>2</div><h1>Open</h1><p>Scan again to get your buttons.</p></div><div class=qr></div>`,
   added: `<div class=c style="padding-top:78px"><h1 style="font-size:34px">Phone added</h1><p style="font-size:20px">Say hello!</p></div>`,
-  aim: `<div class=c style="padding-top:84px"><h1 style="font-size:26px">Tap the target</h1><p style="font-size:18px">Right in the middle, three times.<br>Then she knows where you touch.</p></div>`,
+  aim: `<div class=c style="padding-top:84px"><h1 style="font-size:26px">Tap the target</h1><p style="font-size:18px">Right in the middle, three times.<br>Then the screen knows where you touch.</p></div>`,
   forgotten: `<div class=c style="padding-top:66px"><h1 style="font-size:30px">All phones removed</h1><p style="font-size:19px">Restarting with a new Wi-Fi password.</p></div>`,
 };
 (async () => {

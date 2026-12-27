@@ -8,6 +8,8 @@ private.h*
 /board/Tinyou/page.h
 /board/Tinyou/talk.h
 /board/Tinyou/festivals.h
+/board/Tinyou/addons.h
+/_site/
 *.bin
 *.elf
 *.map

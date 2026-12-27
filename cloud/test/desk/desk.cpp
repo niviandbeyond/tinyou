@@ -73,7 +73,7 @@ static void days() {
 }
 
 int main() {
-  Away::begin("Sam", "Alex");
+  Away::begin("Sam", "Alex", Away::Covers);
   for (std::string l; std::getline(std::cin, l);) {
     size_t sp = l.find(' '); std::string w = l.substr(0, sp), a = sp == std::string::npos ? "" : l.substr(sp + 1);
     if (w == "join") say(Away::join(a.c_str()) ? "ok" : "no");

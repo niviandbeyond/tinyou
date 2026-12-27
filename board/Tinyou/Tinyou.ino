@@ -4,6 +4,7 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include "qrcode.h"
+#include "addons.h"
 #include "assets.h"
 #include "config.h"
 #include "festivals.h"
@@ -627,7 +628,7 @@ void setup() {
   s.actionCount = brain.actionCount();
   s.pairMs = CARD_MS;
   s.timezone = TIMEZONE;
-  Away::begin(TALK_HIM, TALK_HER);
+  Away::begin(TALK_HIM, TALK_HER, ADDON_COVER ? Away::Covers : ADDON_SPOTIFY ? Away::Titles : Away::NoMusic);
   Phones::begin(s);
   if (!brain.ready()) Serial.println("The character pack is missing a clip");
   uint32_t now = millis();
@@ -689,7 +690,7 @@ static char cable(uint32_t now) {
     line[n] = 0;
     n = 0;
     if (!strncmp(line, "!join ", 6)) Serial.println(Away::join(line + 6) ? "[aws] a code came over the cable" : "[aws] that is not a board code");
-    if (!strcmp(line, "!helper")) helperCode();
+    if (ADDON_DISCORD && !strcmp(line, "!helper")) helperCode();
     memset(line, 0, sizeof line);
   }
   static int told = -1;

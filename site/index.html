@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Load Tinyou onto your board</title>
+<meta name="description" content="Load Tinyou onto an ESP32 screen from your browser. Nothing to install.">
+<link rel="icon" href="icon.png">
+<style>
+*{box-sizing:border-box;margin:0}body{font:17px/1.55 ui-rounded,"SF Pro Rounded",system-ui,sans-serif;color:#3b2417;background:#fff3df;padding:28px 18px 48px}
+main{max-width:620px;margin:auto}img{width:88px;border-radius:20px;display:block}h1{font-size:30px;line-height:1.2;margin:16px 0 6px}h2{font-size:20px;margin:30px 0 8px}
+p+p{margin-top:10px}ol{padding-left:24px}li+li{margin-top:7px}a{color:#a3301e}
+.load{background:#fff;border-radius:20px;padding:20px;margin-top:22px;box-shadow:0 3px 0 #ecd6b8}
+button{font:inherit;font-weight:600;color:#fff;background:#c9402c;border:0;border-radius:16px;padding:14px 26px;cursor:pointer}button:focus-visible{outline:3px solid #3b2417;outline-offset:2px}
+.small{font-size:15px;color:#765a48;margin-top:12px}
+</style>
+<main>
+<img src="icon.png" alt="">
+<h1>Load Tinyou onto your board</h1>
+<p>This puts a small robot called Alex on your ESP32 screen, so you can see if you like it. You need nothing but this page and a USB cable that carries data.</p>
+<div class="load">
+<esp-web-install-button manifest="manifest.json">
+<button slot="activate">Connect the board</button>
+<p slot="unsupported"><b>This browser cannot load a board.</b> Please open this page in Chrome or Edge on a computer. Phones and Safari cannot do it.</p>
+<p slot="not-allowed"><b>This page has to be opened over https.</b></p>
+</esp-web-install-button>
+<p class="small">For ESP32-2432S028 type boards with a 2.8 inch touch screen, tested on the LCDWiki E32R28T. Version @VERSION@.</p>
+</div>
+<h2>How it goes</h2>
+<ol>
+<li>Plug the board into this computer and press <b>Connect the board</b>.</li>
+<li>Pick the port that appeared. It is often called CH340 or USB Serial. No port? Try another cable first, because many only charge.</li>
+<li>Choose <b>Install</b>. Tick <b>Erase device</b> if the board had another program before. Leave it empty for an update, and the board keeps its phones and Wi-Fi.</li>
+<li>Wait about two minutes. The screen can stay black meanwhile.</li>
+<li>Check the colours, tap the three targets, and Alex walks in.</li>
+</ol>
+<h2>What comes next</h2>
+<p>Follow the <a href="@REPO@/blob/main/docs/guide.md">step by step guide</a> to add a phone, and later your own AWS account for messages from anywhere. Your own figure and names need a build on your computer, which the guide explains too.</p>
+<p class="small">The file is built by GitHub from the <a href="@REPO@">public code</a>. It holds the parts listed in <a href="@REPO@/blob/main/THIRD_PARTY.md">THIRD_PARTY.md</a>.</p>
+</main>
+<script type="module" src="tools/install-button.js"></script>
+</html>

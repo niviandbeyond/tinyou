@@ -160,6 +160,7 @@ void sendClock() {
   if (phone() < 0) return answer(401, "text/plain", "not paired");
   String t = web.header("X-Time");
   if (t.length() != 10 || strspn(t.c_str(), "0123456789") != 10) return answer(400, "text/plain", "not a time");
+  Home::zone(web.header("X-Zone"));                            // the phone is beside the board, so it knows where that is
   { Guard g; phoneTime = strtoul(t.c_str(), nullptr, 10); }
   answer(200, "text/plain", "ok");
 }
@@ -309,8 +310,8 @@ void Phones::begin(const Setup& s) {
   if (n && n <= setup_.maxPhones * sizeof(Key) && n % sizeof(Key) == 0) { store.getBytes("phones", keys, n); keyCount = n / sizeof(Key); }
   Home::begin(setup_.timezone);
 
-  static const char* wanted[] = { "Host", "Cookie", "X-Person", "X-Code", "X-Message", "X-Time" };
-  web.collectHeaders(wanted, 6);
+  static const char* wanted[] = { "Host", "Cookie", "X-Person", "X-Code", "X-Message", "X-Time", "X-Zone" };
+  web.collectHeaders(wanted, 7);
   web.on("/", HTTP_GET, sendPage);
   web.on("/state", HTTP_GET, sendState);
   web.on("/pair", HTTP_POST, sendPair);
@@ -360,4 +361,4 @@ void Phones::closePairing() { Guard g; pairCode[0] = 0; }
 bool Phones::takePaired() { Guard g; bool p = paired; paired = false; return p; }
 int Phones::connected() { return WiFi.softAPgetStationNum(); }
 int Phones::count() { return keyCount; }
-void Phones::forgetAll() { { Guard g; saidJson = ""; saidNew = false; } store.clear(); Home::leave(); }
+void Phones::forgetAll() { { Guard g; saidJson = ""; saidNew = false; } store.clear(); Home::leave(true); }

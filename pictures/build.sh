@@ -1,7 +1,8 @@
 #!/bin/sh
-# Draws everything the sketch needs: assets, font.h, page.h, talk.h and festivals.h.   sh build.sh [WORK_DIR]
+# Draws everything the sketch needs: assets, font.h, page.h, talk.h, festivals.h and addons.h.   sh build.sh [WORK_DIR]
 # It uses your own files from mine/ if there are any, else the sample. SAMPLE=1 always takes the sample.
 set -e
+[ -z "$ADDONS" ] || { ADDONS="$(cd "$(dirname "$ADDONS")" && pwd)/$(basename "$ADDONS")"; export ADDONS; }
 cd "$(dirname "$0")"; W="${1:-/tmp/tinyou-pictures}"; mkdir -p "$W/frames"
 [ -f "$W/cards/setup.rgb" ] || { node cards.js "$W/cards"; python3 -c "
 import glob, sys

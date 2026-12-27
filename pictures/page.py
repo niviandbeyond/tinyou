@@ -1,7 +1,7 @@
-"""Puts a picture and the festivals into page.html, and writes page.h, festivals.h and talk.h.   python3 page.py FRAME.rgb page.h"""
+"""Puts a picture and the festivals into page.html, and writes page.h, festivals.h, talk.h and addons.h.   python3 page.py FRAME.rgb page.h"""
 import base64, gzip, io, json, os, sys
 from PIL import Image
-from own import own, pictures, talking
+from own import addons, own, pictures, talking
 im = Image.frombytes('RGB', (320, 240), open(sys.argv[1], 'rb').read()); b = io.BytesIO()
 im.resize((640, 480), Image.LANCZOS).save(b, 'JPEG', quality=80)
 F = json.load(open(own('festivals.json'), encoding='utf-8'))['festivals']
@@ -24,6 +24,9 @@ small = gzip.compress(page.encode(), 9, mtime=0)            # the phone unpacks 
 open(sys.argv[2], 'w', encoding='utf-8').write('#pragma once\n// Made from pictures/page.html by pictures/page.py, packed with gzip. Do not edit.\nstatic const uint8_t PAGE[] PROGMEM = {\n' + ''.join(','.join(map(str, small[i:i + 32])) + ',\n' for i in range(0, len(small), 32)) + '};\n')
 open(os.path.join(os.path.dirname(sys.argv[2]), 'festivals.h'), 'w', encoding='utf-8').write('#pragma once\n// Made from pictures/festivals.json by pictures/page.py. Do not edit.\n#include "src/tinypeople/Plan.h"\nstatic const Festival FESTIVALS[] = {\n'
     + ''.join(map(festival, F)) + '};\n')
+A = addons()
+open(os.path.join(os.path.dirname(sys.argv[2]), 'addons.h'), 'w', encoding='utf-8').write('#pragma once\n// Made from addons.json by pictures/page.py. Do not edit.\n'
+    + ''.join('static const bool ADDON_%s = %s;\n' % (k.upper(), 'true' if A[k] else 'false') for k in ('spotify', 'cover', 'discord')))
 def three(l): return '{ ' + ', '.join('"%s"' % x for x in l) + ' }'
 open(os.path.join(os.path.dirname(sys.argv[2]), 'talk.h'), 'w', encoding='utf-8').write('#pragma once\n// Made from pictures/talk.json by pictures/page.py. Do not edit.\n#include "src/tinypeople/Talk.h"\n'
     + 'static const TalkReply TALK_REPLIES[] = {\n' + ''.join('  { "%s", "%s", "%s", "%s" },\n' % (k, v.get('does', 'forme'), v['icon'], v.get('desk', v['say']).replace('\n', ' ')) for k, v in T['replies'].items()) + '};\n'

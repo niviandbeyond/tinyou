@@ -1,7 +1,6 @@
 {
   "note": "Everything the two of you can say. Change any words here, then run build.sh. Your own version goes into mine/talk.json. In 'say', a line break is \\n and a button has room for two lines of about 14 letters. 'her' uses the phone, 'him' uses the desk screen.",
   "her": "Alex", "him": "Sam",
-  "spotify": "",
   "replies": {
     "heart":    {"icon": "❤️", "say": "is thinking of you", "desk": "Thinking of you", "does": "kiss", "answers": ["love", "hug"]},
     "gm":       {"icon": "☀️", "say": "Good\nmorning", "answers": ["love", "hug"]},

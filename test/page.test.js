@@ -2,6 +2,7 @@
 const fs = require('fs'), zlib = require('zlib'), http = require('http'), { chromium } = require('playwright');
 const html = zlib.gunzipSync(Buffer.from(fs.readFileSync(__dirname + '/../board/Tinyou/page.h', 'utf8').split('{')[1].split('}')[0].match(/\d+/g).map(Number))).toString();
 let odd = 0, bad = 0, checks = 0;
+let zone = '';
 const got = [], state = { asleep: false, knocking: false, working: false, taps: 0, answers: 0, missed: 0, actions: [['hug', '🤗', 'Hug'], ['kiss', '😘', 'Kiss'], ['love', '😍', 'I love you']], said: [] };
 const year = new Date().getFullYear() + 1, saved = [], days = [['lights', '🪔 Lights', `${year}-11-05`, 5], ['fair', '🎡 Fair', `${year}-11-02`, 2], ['gone', '🎨 Gone', '', 9], ['spring', '🥭 Spring', '', 1]];
 const ok = (x, what) => { checks++; if (!x) { bad++; console.log('FAILED', what); } };
@@ -10,6 +11,7 @@ const board = http.createServer((q, r) => {
   if (q.url === '/state' && odd > 0) { odd--; r.statusCode = 401; return r.end(); }
   if (q.url === '/state') return r.end(JSON.stringify(state));
   if (q.url === '/do') got.push(q.headers['x-message']);
+  if (q.url === '/clock') zone = q.headers['x-zone'];
   if (q.url === '/plan' && q.method === 'POST') { let t = ''; q.on('data', d => t += d); return q.on('end', () => { saved.push(t); r.end('ok'); }); }
   if (q.url === '/festivals') return r.end(JSON.stringify(days));
   r.end(q.url === '/plan' ? `work=0900-1700&days=12345&night=2200-0700&wish=1&f=lights~${year}1105&f=old~20210101&f=gone~0` : '');
@@ -17,11 +19,12 @@ const board = http.createServer((q, r) => {
 
 (async () => {
   await new Promise(f => board.listen(0, '127.0.0.1', f));
-  const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 390, height: 900 } }), errors = [];
+  const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 390, height: 900 }, timezoneId: 'America/New_York' }), errors = [];
   p.on('pageerror', e => errors.push(String(e)));
   const until = async (f, what) => { for (let i = 0; i < 90; i++) { if (await f()) return ok(true); await new Promise(f => setTimeout(f, 100)); } ok(false, what); };
   await p.goto(`http://127.0.0.1:${board.address().port}/`);
   await until(() => p.isVisible('#note'), 'the box shows');
+  await until(() => zone, 'it tells the time zone'); ok(zone === '<-05>05<-04>04,M3.2.0/2,M11.1.0/2', zone);
 
   await p.fill('#note input', 'It’s café time 😊 🦄 & more');
   ok(/🦄/u.test(await p.textContent('#note p')), 'it warns');

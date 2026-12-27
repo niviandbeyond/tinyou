@@ -18,7 +18,7 @@ enum { Looking, Linking, Pausing } step_ = Looking;
 uint32_t nextTry_ = 0, startedAt_ = 0, stepAt_ = 0;
 int failures_ = 0, tries_ = 0, refused_ = 0, unseen_ = 0;
 int channel_ = 0, signal_ = 0, reason_ = 0;           // of the last look and the last refusal
-const char* zone_ = "UTC0";
+String zone_;
 const int WEAK = -80;                       // dBm; below this a link often breaks off
 
 void step(decltype(step_) s) { step_ = s; stepAt_ = millis(); }
@@ -92,7 +92,7 @@ void join() {
     signal_ = WiFi.RSSI();
     Serial.printf("[wifi] joined after %lu ms and %d tries, signal %d\n", now - startedAt_, tries_, signal_);
     state_ = Home::Joined;
-    configTzTime(zone_, "pool.ntp.org", "time.google.com");
+    configTzTime(zone_.c_str(), "pool.ntp.org", "time.google.com");
     return;
   }
   int why = lost_;
@@ -118,8 +118,8 @@ bool plain(const String& s) { for (char c : s) if ((uint8_t)c < 32 || c == 127) 
 }  // namespace
 
 void Home::begin(const char* timezone) {
-  zone_ = timezone;
   store.begin("home", false);
+  zone_ = store.getString("zone", timezone);
   load();
   told_ = name_;
   WiFi.setAutoReconnect(false);
@@ -131,7 +131,7 @@ void Home::begin(const char* timezone) {
     if (why != WIFI_REASON_ASSOC_LEAVE) lost_ = why ? why : 1;    // leaving is the board's own doing
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) { linked_ = true; }, ARDUINO_EVENT_WIFI_STA_CONNECTED);
-  setenv("TZ", zone_, 1);
+  setenv("TZ", zone_.c_str(), 1);
   tzset();
   nextTry_ = millis() + 1500;
 }
@@ -165,9 +165,22 @@ bool Home::join(const String& name, const String& password) {
   return true;
 }
 
-void Home::leave() {
+void Home::zone(const String& timezone) {
+  size_t n = timezone.length();
+  if (n < 4 || n > 60 || timezone[0] != '<' || strspn(timezone.c_str(), "<>+-:,./0123456789M") != n) return;
   Guard g;
-  store.clear();
+  if (timezone == zone_) return;
+  zone_ = timezone;
+  store.putString("zone", zone_);
+  setenv("TZ", zone_.c_str(), 1);
+  tzset();
+}
+
+void Home::leave(bool all) {
+  Guard g;
+  store.remove("name");
+  store.remove("pass");
+  if (all) store.remove("zone");
   name_ = password_ = told_ = "";
   trying_ = false;
   state_ = Off;

@@ -78,6 +78,7 @@ bool calAsk = false, calGap = false;
 uint32_t calAskAt = 0;
 std::atomic<bool> calNew{false};
 struct { char id[9]; uint8_t key[32]; } songOf = {};                        // whose music, and the key to her sign-in at the post office
+Away::Music music_ = Away::NoMusic;
 uint64_t songSeen = 0;
 char coverOf[13] = "";                                                      // which cover is kept below, so it comes only once
 uint8_t coverNow[Away::COVER];
@@ -268,7 +269,7 @@ void arrived(char* json) {
       } else if (good && p != &coming && !p->helper && !strcmp(m.m.action, "song")) {   // she shares her music, or stops
         char k[48];
         uint8_t new_[32];
-        if (!readField(words, "t", k, sizeof k)) {}
+        if (music_ == Away::NoMusic || !readField(words, "t", k, sizeof k)) {}
         else if (Lock::keyFrom(k, new_)) { strcpy(songOf.id, p->id); memcpy(songOf.key, new_, 32); store.putBytes("song", &songOf, sizeof songOf); songSeen = 0; songWait = 0; Serial.println("[song] shared"); }
         else if (!strcmp(songOf.id, p->id)) noSong();
       } else if (good && p != &coming) {
@@ -433,7 +434,7 @@ void post() {
     if (esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true) < 0) calAsk = true;
   }
   if (songOf.id[0] && awake_ && millis() - songAt >= songWait) {                      // while somebody may look at the screen
-    { Guard g; char k[Lock::BADGE]; Lock::keyText(songOf.key, k); s = String("{\"t\":\"song?\",\"id\":\"") + songOf.id + "\",\"k\":\"" + k + "\",\"a\":\"" + coverOf + "\"}"; songAt = millis(); songWait = 30000; Serial.println("[song] asks"); }
+    { Guard g; char k[Lock::BADGE]; Lock::keyText(songOf.key, k); s = String("{\"t\":\"song?\",\"id\":\"") + songOf.id + "\",\"k\":\"" + k + (music_ == Away::Covers ? String("\",\"a\":\"") + coverOf : String()) + "\"}"; songAt = millis(); songWait = 30000; Serial.println("[song] asks"); }
     esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 0, 0, true);
   }
   static Diary::Row r;
@@ -528,7 +529,8 @@ void run(void*) {
 }
 }  // namespace
 
-void Away::begin(const char* him, const char* her) {
+void Away::begin(const char* him, const char* her, Music music) {
+  music_ = music;
   him_ = him;
   her_ = her;
   mail = xQueueCreate(6, sizeof(Mail));
@@ -537,6 +539,7 @@ void Away::begin(const char* him, const char* her) {
   calOut = xQueueCreate(1, sizeof(Diary::Row));
   songs = xQueueCreate(1, sizeof(Song));
   store.begin("away", false);
+  if (music == NoMusic) store.remove("song");
   if (store.getBytesLength("song") == sizeof songOf) store.getBytes("song", &songOf, sizeof songOf);
   if (store.getBytesLength("cal") == sizeof calKey) store.getBytes("cal", calKey, sizeof calKey); else newCalendar();
   cert = store.getString("cert", "");

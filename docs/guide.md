@@ -1,22 +1,26 @@
 # Tinyou, step by step
 
-Each part works without the ones after it. You can stop after any of them.
+Each part works without the ones after it. You can stop after any of them. Parts 1 to 5 need no programming.
 
 1. [The board](#1-the-board)
-2. [Home Wi-Fi](#2-home-wi-fi)
-3. [AWS, for messages from anywhere](#3-aws-for-messages-from-anywhere)
-4. [The phone](#4-the-phone)
-5. [Discord, with a Raspberry Pi](#5-discord-with-a-raspberry-pi)
-6. [Updates through GitHub](#6-updates-through-github)
-7. [When something does not work](#7-when-something-does-not-work)
+2. [A first phone, at home](#2-a-first-phone-at-home)
+3. [Home Wi-Fi](#3-home-wi-fi)
+4. [AWS, for messages from anywhere](#4-aws-for-messages-from-anywhere)
+5. [The phone, from anywhere](#5-the-phone-from-anywhere)
+6. [Add-ons: Spotify and Discord](#6-add-ons)
+7. [Updates through GitHub](#7-updates-through-github)
+8. [Your own figure and add-ons](#8-your-own-figure-and-add-ons)
+9. [When something does not work](#9-when-something-does-not-work)
 
 ## 1. The board
 
-You need the board from the [README](../README.md#what-you-need) and a USB cable that carries data.
+You need the board from the [README](../README.md#what-you-need), a USB cable that carries data, and a computer with Chrome or Edge.
 
-1. Build and load the program with the commands under [Build it](../README.md#build-it).
+1. Open **[niviandbeyond.github.io/tinyou](https://niviandbeyond.github.io/tinyou/)**, plug in the board and press **Connect the board**. The page explains the rest.
 2. The screen stays black for one to two minutes while it loads. That is normal.
-3. Tap the three targets. Now the board knows where your finger is.
+3. Check the colours, then tap the three targets. Now the board knows where your finger is.
+
+A small robot called Alex walks in. You are "Sam" for now; your own names and figure are in [part 8](#8-your-own-figure-and-add-ons).
 
 Taps in the wrong place later? Menu, **Phones**, **Taps land in the wrong place?**
 
@@ -29,22 +33,48 @@ The BOOT button also works when touch does not:
 | 4 seconds | Color and touch setup |
 | 10 seconds | Forget everything: phones, Wi-Fi and AWS. After that the board needs a new board code |
 
-## 2. Home Wi-Fi
+## 2. A first phone, at home
+
+The board has a Wi-Fi of its own for this. It needs no internet and no account.
+
+1. On the board: Menu, **Phones**, **Add a phone**.
+2. Scan the first code with the phone's camera. The phone joins the board's Wi-Fi.
+3. Tap the screen and scan the second code. A page opens, and its buttons make the figure hug, wave or bring lunch.
+
+The page also tells the board the time and the time zone, so do this once even if you want to use AWS later. Under **Dates and settings** you can enter birthdays, working hours and reminders.
+
+## 3. Home Wi-Fi
 
 Menu, **Wi-Fi**, tap your network, type the password, **Join**. The board can only use 2.4 GHz networks. If your router shows two names, take the one without "5G".
 
-## 3. AWS, for messages from anywhere
+From now on the board gets the time from the internet, also after a power cut.
+
+## 4. AWS, for messages from anywhere
+
+This makes a small post office in your **own** AWS account. Nobody else can see it, and nobody else pays for it.
 
 Do these two first, because an AWS account can cost money:
 
 - Turn on MFA for the account.
-- Set a budget alert, for example at 1 dollar. Two people stay far below that.
+- Set a budget alert, for example at 1 dollar. Two people stay far below that. The alert only tells you; it stops nothing.
 
-Then follow [Send from anywhere](../README.md#send-from-anywhere), steps 1 to 4. The board says **Works from anywhere** on its **Phones** page when it is done.
+Then:
 
-The board code works once. For a new one, raise `BoardCodeNumber` by one and update the stack. With [updates through GitHub](#6-updates-through-github), change the number in `tinyou-deploy.yaml` and push, not in the AWS console.
+1. Download **[tinyou-aws.yaml](https://niviandbeyond.github.io/tinyou/tinyou-aws.yaml)**. Built your own figure? Then [make your own file](#8-your-own-figure-and-add-ons) instead.
+2. In the AWS console, choose the region nearest to you, open CloudFormation and choose **Create stack**, **Upload a template file**.
+3. Give it a name such as `tinyou`, tick the box about IAM resources and create it. It takes a few minutes.
+4. Open the **Outputs** tab and copy **BoardCode**. Send it to the phone from part 2, open the board's page there, then **Dates and settings**, **From anywhere**, and paste it.
+5. The board says **Works from anywhere** on its **Phones** page when it is done.
 
-## 4. The phone
+With the board on USB and Python on the computer, `python3 cloud/join.py COM6` passes the code on without showing it. It needs `pip install pyserial`.
+
+The board code works once. For a new one, raise `BoardCodeNumber` by one and update the stack. With [updates through GitHub](#7-updates-through-github), change the number in `tinyou-deploy.yaml` and push, not in the AWS console.
+
+Once the board has joined, its own Wi-Fi is off, because there is not enough memory for both. **Phones**, **Settings page** on the board opens it for a few minutes; messages wait in AWS meanwhile.
+
+Deleting the stack removes everything again.
+
+## 5. The phone, from anywhere
 
 1. On the board: Menu, **Phones**, **Add a phone**.
 2. Scan the first code with the phone's camera. A page opens.
@@ -54,61 +84,11 @@ The board code works once. For a new one, raise `BoardCodeNumber` by one and upd
 
 Up to eight phones can be added. To remove one: Menu, **Phones**, **Remove**, and tap it twice.
 
-## 5. Discord, with a Raspberry Pi
+## 6. Add-ons
 
-A small bot on a Raspberry Pi joins a private Discord channel and the board. It connects out only, so your router needs no open port. The Pi and the board do not have to be in the same home.
+Spotify and Discord are left out until you ask for them, and need your own build ([part 8](#8-your-own-figure-and-add-ons)). [What each one does, needs and costs you in privacy](../addons/README.md).
 
-### Make the bot
-
-1. Open the [Discord developer page](https://discord.com/developers/applications), **New Application**, and give it a name.
-2. Under **Bot**, press **Reset Token** and copy it. Treat it like a password.
-3. On the Pi:
-
-```sh
-git clone https://github.com/YOU/tinyou && cd tinyou/pi
-sudo install -d /opt/tinyou && sudo install -m 644 bot.py tinyou_link.py tinyou_discord.py requirements.txt /opt/tinyou/
-sudo python3 -m venv /opt/tinyou/venv && sudo /opt/tinyou/venv/bin/pip install -r /opt/tinyou/requirements.txt
-sudo install -m 755 tinyou-link /usr/local/bin/
-sudo install -m 644 tinyou-bot.service /etc/systemd/system/
-sudo install -d -m 700 /etc/tinyou && sudo install -m 600 /dev/null /etc/tinyou/discord-token
-sudo nano /etc/tinyou/discord-token          # paste the token, save
-sudo systemctl daemon-reload && sudo systemctl enable --now tinyou-bot
-```
-
-4. Add it to your server with this link. Put the Application ID in it: `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot%20applications.commands&permissions=19472`
-
-Already have a bot made with discord.py? Add `Tinyou` from `tinyou_discord.py` to it instead. The top of that file shows how, and the first lines of `tinyou-link` say where your bot lives.
-
-### Link it to the board
-
-1. Plug the board into a USB port of the Pi. The screen restarts.
-2. Type `sudo tinyou-link` and wait for **DONE**. The board makes a key and hands it over through the cable. It is not shown anywhere.
-3. Put the board back in its place.
-4. In Discord, type `/tinyou setup` and pick your partner. It makes the channel **tinyou**, which only the two of you, the bot and the server's administrators can see.
-
-### The commands
-
-| Command | What it does |
-|---|---|
-| `/tinyou buttons` | A button for everything you can send |
-| `/tinyou send` | Hearts, hugs, "Time for lunch", "Drink some water" and the other ready-made lines |
-| `/tinyou note` | A short note of up to 160 letters |
-| `/tinyou calendar` | The shared reminders and festivals of the next two weeks |
-| `/tinyou status` | Is the board online, awake, and does something wait for it? |
-| `/tinyou setup` | The owner makes the channel. A channel called tinyou is used when it is there already and only the two of you can see it |
-| `/tinyou unlink` | The owner ends the link, on both sides |
-
-What is tapped on the board as an answer appears in the channel, with buttons to answer again. An answer can take up to a minute. The board cannot tell the two of you apart in Discord: whatever comes from there plays as a message from the figure.
-
-The channel also hears when a shared reminder is due and when one of you has finished it. Every command works only in that channel; only `/tinyou setup` works elsewhere too.
-
-**What Discord never gets:** messages between the phone and the board, and the words of a typed answer. The channel only says that there is one on the phone.
-
-### A page for your own screen
-
-The bot writes `/run/tinyou/status.json`: `{"seen": 1790000000, "awake": true, "last": 1790000000}`. It holds times and one yes or no, never names or words. The bot asks the board every ten minutes, so "offline" can come that late.
-
-## 6. Updates through GitHub
+## 7. Updates through GitHub
 
 CloudFormation can follow a repository, so an update is a push. Use a **private** repository of its own: the built template holds your names and messages.
 
@@ -128,17 +108,78 @@ From then on: change something in `cloud/`, run `python3 build.py tinyou-aws.yam
 
 The board's own program is not updated this way. It is loaded over USB.
 
-## 7. When something does not work
+## 8. Your own figure and add-ons
+
+This part needs a computer with a command line. The commands are for Linux and macOS; on Windows, use WSL to build and then load the board from Windows.
+
+### Get the tools
+
+- [Python](https://www.python.org/downloads/) 3.11 or newer, [Node.js](https://nodejs.org) 22 or newer, and the Noto Color Emoji font (on Ubuntu: `sudo apt install fonts-noto-color-emoji`)
+- [Arduino CLI](https://arduino.github.io/arduino-cli/latest/installation/) with the ESP32 core:
+
+```sh
+git clone https://github.com/niviandbeyond/tinyou && cd tinyou
+pip install -r pictures/requirements.txt esptool
+npm install -g playwright && npx playwright install chromium && export NODE_PATH=$(npm root -g)
+arduino-cli config init --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli core update-index && arduino-cli core install esp32:esp32@3.3.13
+```
+
+### Put your own things into `mine/`
+
+Git ignores this folder, and the build uses what is in it instead of the sample. Everything is optional.
+
+| File | What it is |
+|---|---|
+| `mine/talk.json` | Both names and all ready-made messages. Start from `pictures/talk.json` |
+| `mine/character/picture.png`, `rig.json` | The figure, and where its joints are. Start from `pictures/sample/` |
+| `mine/him.png` | The person at the desk, shown on the phone |
+| `mine/festivals.json` | Festivals and public holidays; the rules are explained in `pictures/festivals.json` |
+| `mine/festivals.py` | Your own drawings for festivals. Without one, the emoji is shown |
+| `mine/addons.json` | [Which add-ons to build in](../addons/README.md#turn-one-on) |
+
+The built files hold those pictures and words, so Git ignores them too. **Ask people before you turn them into a figure**, and never publish the built files.
+
+### Build and load it
+
+```sh
+sh pictures/build.sh
+arduino-cli compile -b esp32:esp32:esp32 --build-property upload.maximum_size=4128768 --build-path /tmp/tinyou board/Tinyou
+```
+
+For a **new board**, load everything (`COM6` is the board's port; on Linux it looks like `/dev/ttyUSB0`):
+
+```sh
+arduino-cli upload -b esp32:esp32:esp32 -p COM6 --input-dir /tmp/tinyou board/Tinyou
+```
+
+For an **update**, load only the program. The command above also writes to a place where the board keeps its phones and keys, and can damage them:
+
+```sh
+esptool --chip esp32 -p COM6 write-flash 0x10000 /tmp/tinyou/Tinyou.ino.bin
+```
+
+### Your own AWS file
+
+The page on the phone shows your ready-made messages, so it needs a build too, after `pictures/build.sh`:
+
+```sh
+cd cloud && npm install && python3 build.py tinyou-aws.yaml
+```
+
+Create the stack with it as in [part 4](#4-aws-for-messages-from-anywhere). To change one that exists, choose **Update stack** and upload the new file.
+
+## 9. When something does not work
 
 | What you see | What to do |
 |---|---|
+| The page that loads the board finds no port | Many cables only charge. Try another one. On Windows, some boards need the [CH340 driver](https://www.wch.cn/downloads/CH341SER_ZIP.html) |
 | The board stays black for more than three minutes | Unplug it, wait five seconds, plug it in. If it stays black, load the program again |
 | **Wi-Fi:** it does not join | Type the password again. Check that the network is 2.4 GHz and the board is not far from the router |
 | **Phones** says "That code did not work" | A board code works once. Raise `BoardCodeNumber`, update the stack, and use the new one |
 | The phone says "Waiting for the desk screen" | The second code is older than three minutes. Tap **Back** on the board and open it again |
 | The phone asks for a code again | It was opened in Safari. Open Tinyou from the Home Screen |
 | "Kept until the desk screen is back online" | The board is off or without Wi-Fi. Messages wait in AWS for up to 14 days |
-| `tinyou-link`: "I see no screen on USB" | Many cables only charge. Try another one |
-| `tinyou-link`: "It needs its newest program first" | Load the current program onto the board |
-| Discord says that the screen removed this link | Somebody removed **Discord** in the list of phones. Run `sudo tinyou-link` again |
-| Discord shows no `/tinyou` | `systemctl status tinyou-bot` on the Pi. New commands can also need a restart of the Discord app |
+| The time is wrong | Open the board's own page once from a phone (**Phones**, **Settings page**). It tells the board the time zone |
+
+Trouble with an add-on is explained [there](../addons/README.md).

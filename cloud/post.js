@@ -70,7 +70,7 @@ async function keepEntry({ id, v, c, old }, board) {                            
 }
 const entry = i => ({ t: 'cal', id: i.sk, v: i.v, s: 0, c: i.c });             // as it happens. s = how far the board has read, so only the answers to cal? move it
 
-// ---- her music. Her phone signs in to Spotify and leaves that here, locked with a key that only the board has. It comes with each question, opens the sign-in for that moment, and is never stored or logged ----
+// ---- her music, an add-on: build.py sets MUSIC. Her phone signs in to Spotify and leaves that here, locked with a key that only the board has. It comes with each question, opens the sign-in for that moment, and is never stored or logged ----
 const NOW = { pk: 'meta', sk: 'song' }, song = () => get(NOW.pk, NOW.sk);
 const okSong = v => typeof v === 'string' && v.length <= 3000 && /^[\w-]{40,}$/.test(v), with_ = (id, v) => Buffer.from(`tinyou|cal|${id}|${v}`);      // the same lock as the calendar, with another key
 function lockWith(k, id, v, words) { const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', k, iv); c.setAAD(with_(id, v)); return Buffer.concat([iv, c.update(words), c.final(), c.getAuthTag()]).toString('base64url'); }
@@ -131,13 +131,13 @@ async function fromBoard(e) {
     } catch (x) { if (x.name === 'ConditionalCheckFailedException') return; throw x; }   // an older list that came late
     const now = await list('phone'), want = Object.entries(e.phones).filter(([id, a]) => okId(id) && /^[\w-]{43}$/.test(a)).slice(0, 9);                       // eight, and one whose code is on the screen
     for (const l of await list('left')) { const i = want.findIndex(([id]) => id === l.sk); if (i >= 0) { want.splice(i, 1); await toBoard({ t: 'gone', id: l.sk }); } }      // it removed itself while the board was away
-    const s = await song(); if (s && !want.some(([id]) => id === s.id)) await noSong(s.v);
+    const s = await song(); if (s && (!MUSIC || !want.some(([id]) => id === s.id))) await noSong(s.v);
     for (const p of now) if (!want.some(([id]) => id === p.sk)) { await drop('phone', p.sk); for (const m of await list('down#' + p.sk)) await drop(m.pk, m.sk); }
     for (const [id, auth] of want) { const had = now.find(p => p.sk === id); if (had?.auth !== auth) await put({ pk: 'phone', sk: id, auth }); }
     for (const m of live(await list('up'))) if (want.some(([id]) => id === m.id)) await toBoard({ t: 'msg', id: m.id, n: m.n, c: m.c }); else await drop('up', m.sk);
   } else if (e.t === 'ok' && okId(e.id) && okN(e.n)) {
     await drop('up', order(e.n) + '#' + e.id);
-  } else if (e.t === 'song?' && okId(e.id) && /^[\w-]{43}$/.test(e.k)) {
+  } else if (MUSIC && e.t === 'song?' && okId(e.id) && /^[\w-]{43}$/.test(e.k)) {
     await playing(e).catch(x => console.warn('song', x.name));                 // never its message: it can hold part of an answer
   } else if (e.t === 'cal' && okEntry(e)) {
     const [now] = await keepEntry(e, true);
@@ -216,6 +216,7 @@ const ASK = {
   async song(phone, { v, c, off }) {                                                    // what she listens to: on or off
     const s = await song();
     if (off) { if (s?.id === phone.sk) await drop(NOW.pk, NOW.sk); return [200, {}]; }
+    if (!MUSIC) return [404];
     if (!okN(v) || !okSong(c) || v > Date.now() + 86400000) return [400];
     await put({ ...NOW, id: phone.sk, v, c, ttl: Math.floor(Date.now() / 1000) + 190 * 86400 });      // Spotify ends a sign-in after 180 days
     return [200, {}];
