@@ -53,12 +53,12 @@
 <text x="1385" y="508" class="t" text-anchor="middle">One processor draws and feels touch,</text>
 <text x="1385" y="528" class="t" text-anchor="middle">the other does Wi-Fi and AWS.</text>
 <rect x="1287" y="546" width="196" height="30" rx="15" fill="#c9402c"/><path d="M1302 560v-3a4 4 0 0 1 8 0v3" fill="none" stroke="#fff" stroke-width="2"/><rect x="1299" y="560" width="14" height="9" rx="2" fill="#fff"/><text x="1321" y="566" class="w">Locks and unlocks</text>
-<rect x="1236" y="662" width="298" height="212" rx="12" fill="#fff" stroke="#1f7a5c" stroke-width="2" stroke-dasharray="10 8"/>
+<rect x="1236" y="662" width="298" height="212" rx="12" fill="#fff" stroke="#1f7a5c" stroke-width="2"/>
 <g transform="translate(1329 680)"><rect width="112" height="72" rx="7" fill="#3f8f52"/><circle cx="7" cy="7" r="3" fill="#ffe9b0"/><circle cx="7" cy="65" r="3" fill="#ffe9b0"/><circle cx="82" cy="7" r="3" fill="#ffe9b0"/><circle cx="82" cy="65" r="3" fill="#ffe9b0"/><rect x="14" y="4" width="62" height="7" rx="1" fill="#232f3e"/><g fill="#ffd27a"><rect x="16" y="6" width="2.500" height="2.500"/><rect x="21" y="6" width="2.500" height="2.500"/><rect x="26" y="6" width="2.500" height="2.500"/><rect x="31" y="6" width="2.500" height="2.500"/><rect x="36" y="6" width="2.500" height="2.500"/><rect x="41" y="6" width="2.500" height="2.500"/><rect x="46" y="6" width="2.500" height="2.500"/><rect x="51" y="6" width="2.500" height="2.500"/><rect x="56" y="6" width="2.500" height="2.500"/><rect x="61" y="6" width="2.500" height="2.500"/><rect x="66" y="6" width="2.500" height="2.500"/><rect x="71" y="6" width="2.500" height="2.500"/></g><rect x="30" y="24" width="24" height="24" rx="2" fill="#c3c9d1"/><rect x="62" y="30" width="13" height="16" rx="1" fill="#232f3e"/><rect x="94" y="7" width="22" height="16" rx="1.500" fill="#c3c9d1"/><rect x="94" y="28" width="22" height="16" rx="1.500" fill="#c3c9d1"/><rect x="94" y="49" width="22" height="16" rx="1.500" fill="#a9b1bc"/><rect x="18" y="64" width="12" height="10" rx="1.500" fill="#c3c9d1"/><rect x="42" y="64" width="9" height="10" rx="1.500" fill="#c3c9d1"/></g>
-<text x="1385" y="782" class="h" text-anchor="middle">Raspberry Pi, planned</text>
-<text x="1385" y="806" class="t" text-anchor="middle">Will keep locked copies of older</text>
-<text x="1385" y="826" class="t" text-anchor="middle">messages and photos. It gets no key,</text>
-<text x="1385" y="846" class="t" text-anchor="middle">and may be switched off.</text>
+<text x="1385" y="782" class="h" text-anchor="middle">Raspberry Pi, if you like</text>
+<text x="1385" y="806" class="t" text-anchor="middle">Runs the Discord bot. It joins like</text>
+<text x="1385" y="826" class="t" text-anchor="middle">a phone, with a key of its own, and</text>
+<text x="1385" y="846" class="t" text-anchor="middle">cannot read private messages.</text>
 <path d="M336 330H366V228H494" class="p" marker-end="url(#a)" marker-start="url(#a)"/>
 <circle cx="366" cy="280" r="15" fill="#232f3e"/><text x="366" y="285.5" class="n" text-anchor="middle">1</text>
 <path d="M336 474H494" class="p" marker-end="url(#a)" marker-start="url(#a)"/>
@@ -76,7 +76,6 @@
 <path d="M724 728H336" class="p" marker-end="url(#a)"/>
 <circle cx="480" cy="728" r="15" fill="#232f3e"/><text x="480" y="733.5" class="n" text-anchor="middle">7</text>
 <path d="M185 684V570" class="p" marker-end="url(#a)"/>
-<path d="M1385 588V654" class="p" marker-end="url(#a)" marker-start="url(#a)" stroke-dasharray="10 8"/>
 <circle cx="56" cy="936" r="15" fill="#232f3e"/><text x="56" y="941.5" class="n" text-anchor="middle">1</text>
 <text x="82" y="941" class="t" text-anchor="start">The phone opens the page and puts it on its Home Screen.</text>
 <circle cx="56" cy="972" r="15" fill="#232f3e"/><text x="56" y="977.5" class="n" text-anchor="middle">2</text>
@@ -91,13 +90,9 @@
 <text x="646" y="977" class="t" text-anchor="start">The post office for the board stores the locked reply.</text>
 <circle cx="620" cy="1008" r="15" fill="#232f3e"/><text x="620" y="1013.5" class="n" text-anchor="middle">7</text>
 <text x="646" y="1013" class="t" text-anchor="start">The phone gets a notification, fetches the reply and unlocks it.</text>
-<path d="M622 1044H668" class="p"/>
-<text x="680" y="1049" class="t" text-anchor="start">built</text>
-<path d="M760 1044H806" class="p" stroke-dasharray="10 8"/>
-<text x="818" y="1049" class="t" text-anchor="start">planned</text>
 <rect x="1210" y="920" width="350" height="140" rx="14" fill="#fff" stroke="#ecd6b8" stroke-width="2"/>
 <text x="1230" y="950" class="h" text-anchor="start">Who can read a message?</text>
-<text x="1230" y="976" class="t" text-anchor="start">Only the phone and the desk screen.</text>
+<text x="1230" y="976" class="t" text-anchor="start">Private ones: only phone and desk screen.</text>
 <text x="1230" y="996" class="t" text-anchor="start">Both have a key that passes from the</text>
 <text x="1230" y="1016" class="t" text-anchor="start">screen to the camera, never online.</text>
 <text x="1230" y="1036" class="t" text-anchor="start">AWS and Apple see locked text (AES-256).</text>

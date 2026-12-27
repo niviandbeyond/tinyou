@@ -15,12 +15,15 @@ bool joined();                                           // AWS knows the board;
 void pause(bool yes);                                    // closes the line for a while. The board has no memory for it and the hotspot together
 bool resting();                                          // paused, and the line is closed
 String page();                                           // the address of the phone page, "" before joining
-bool take(Message& m, int64_t& sent);                    // the next message; sent = seconds since 1970, UTC
+bool take(Message& m, int64_t& sent, bool& helper);      // the next message; sent = seconds since 1970, UTC; helper = it came from the helper
 static const int TEXT = 100;                             // letters in a typed reply
-void said(const char* id, const char* text = "");        // a reply, to every phone; text for the id "text". Waits here when there is no internet
-String openPairing();                                    // text for the code on the screen; one phone, three minutes
-void closePairing();
+void said(const char* id, const char* text = "", bool helper = false);      // a reply, to every phone; text for the id "text". Waits here when there is no internet
+                                                         // helper = the helper may know too, because it asked. Of typed words it learns only that there are some
+String openPairing(bool helper = false);                 // text for the code on the screen; one phone, three minutes. A new helper takes the place of the old one
+void closePairing();                                     // only a phone's: no page on the screen belongs to a helper
 bool takePaired();                                       // true once after a phone was added
 int count();                                             // phones added
 void remove(int i);                                      // 0 = the first one added
+int helper();                                            // which of them is the helper, -1 = none
+void mood(bool awake);                                   // told to the helper when it asks how the board is
 }

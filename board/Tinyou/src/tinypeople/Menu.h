@@ -35,6 +35,7 @@ class Menu {
     char netName[33] = "";
     Reach away = AwayOff;               // messages from anywhere
     int awayPhones = 0;
+    int helper = -1;                    // which of them is the Discord bot
     int near = -1;                      // networks found, -1 = still looking
     char nearName[NEAR][33];
   } facts;

@@ -618,12 +618,13 @@ void Menu::keys() {
 void Menu::phones() {
   head("Phones");
   static const char* const SAYS[] = { "Works at home only", "Waiting for Wi-Fi", "Setting up\xE2\x80\xA6", "Connecting\xE2\x80\xA6", "Works from anywhere", "That code did not work", "Setting up did not work" };
-  int all = facts.phones + facts.awayPhones;
+  bool bot = facts.helper >= 0;
+  int all = facts.phones + facts.awayPhones - bot;
   char s[48];
-  snprintf(s, sizeof s, all == 1 ? "1 phone added" : "%d phones added", all);
+  snprintf(s, sizeof s, bot ? all == 1 ? "1 phone and Discord" : all ? "%d phones and Discord" : "Discord added" : all == 1 ? "1 phone added" : "%d phones added", all);
   paper_.box(12, 46, 296, 56, 16, CARD);
   icon("📱", 40, 74);
-  paper_.text(66, 64, PLAIN, all ? s : "No phone added yet", INK, Paper::Left, 232);
+  paper_.text(66, 64, PLAIN, all || bot ? s : "No phone added yet", INK, Paper::Left, 232);
   paper_.text(66, 85, SMALL, SAYS[facts.away], facts.away == AwayOn ? GREEN : facts.away >= AwayWrongCode ? RED : SOFT, Paper::Left, 232);
   button(ADD, 12, 110, 296, "Add a phone");
   if (facts.away) button(HOME_ONLY, 12, 160, 142, "Settings page", false);
@@ -646,7 +647,7 @@ void Menu::remove() {
   for (int i = 0; i < LIST && here(i) < facts.awayPhones; i++) {
     int y = ROW_Y + i * ROW_STEP;
     char s[32];
-    snprintf(s, sizeof s, chosen_ == here(i) + 1 ? "Tap again to remove" : "Phone %d", here(i) + 1);
+    snprintf(s, sizeof s, chosen_ == here(i) + 1 ? "Tap again to remove" : here(i) == facts.helper ? "Discord" : "Phone %d", here(i) + 1);
     paper_.box(6, y, facts.awayPhones > LIST ? 268 : 308, ROW_H, 12, chosen_ == here(i) + 1 ? PINK : CARD);
     icon("📱", 28, y + 22);
     paper_.text(52, y + 22, PLAIN, s, chosen_ == here(i) + 1 ? RED : INK);

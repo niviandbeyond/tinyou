@@ -1,0 +1,18 @@
+[Unit]
+Description=Tinyou in Discord
+Wants=network-online.target
+After=network-online.target
+[Service]
+ExecStart=/opt/tinyou/venv/bin/python /opt/tinyou/bot.py
+LoadCredential=discord-token:/etc/tinyou/discord-token
+DynamicUser=yes
+StateDirectory=tinyou-bot
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=200M
+Restart=always
+RestartSec=20
+[Install]
+WantedBy=multi-user.target

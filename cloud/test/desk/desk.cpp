@@ -1,5 +1,5 @@
 // The board's real Away.cpp and Lock.cpp, run on a computer. One line in, one line out:
-//   in:  join CODE | pair | unpair | say ID | take | wifi 0/1 | net 0/1 | down JSON | got ID | answer STATUS BODY | remove I | state
+//   in:  join CODE | pair | pair helper | unpair | say ID | tell ID (the helper too) | mood 0/1 | take | wifi 0/1 | net 0/1 | down JSON | got ID | answer STATUS BODY | remove I | state
 //   out: JOIN URL BODY | SUBSCRIBED | UP ID JSON | and an answer to each question
 #include <iostream>
 #include <condition_variable>
@@ -57,10 +57,12 @@ int main() {
   for (std::string l; std::getline(std::cin, l);) {
     size_t sp = l.find(' '); std::string w = l.substr(0, sp), a = sp == std::string::npos ? "" : l.substr(sp + 1);
     if (w == "join") say(Away::join(a.c_str()) ? "ok" : "no");
-    else if (w == "pair") say(std::string("CODE ") + Away::openPairing().c_str());
+    else if (w == "pair") say(std::string("CODE ") + Away::openPairing(a == "helper").c_str());
     else if (w == "unpair") { Away::closePairing(); say("ok"); }
+    else if (w == "tell") { size_t s = a.find(' '); Away::said(a.substr(0, s).c_str(), s == std::string::npos ? "" : a.c_str() + s + 1, true); say("ok"); }
+    else if (w == "mood") { Away::mood(a == "1"); say("ok"); }
     else if (w == "say") { size_t s = a.find(' '); Away::said(a.substr(0, s).c_str(), s == std::string::npos ? "" : a.c_str() + s + 1); say("ok"); }
-    else if (w == "take") { Message m; int64_t t; if (Away::take(m, t)) say(std::string("GOT ") + m.action + " " + std::to_string(t) + (m.text[0] ? std::string(" ") + m.text : "")); else say("NONE"); }
+    else if (w == "take") { Message m; int64_t t; bool h; if (Away::take(m, t, h)) say(std::string(h ? "HELPER " : "GOT ") + m.action + " " + std::to_string(t) + (m.text[0] ? std::string(" ") + m.text : "")); else say("NONE"); }
     else if (w == "wifi") { wifi = a == "1"; if (!wifi && client && client->on) { client->on = false; event(MQTT_EVENT_DISCONNECTED); } say("ok"); if (wifi) connectNow(); }
     else if (w == "down") { esp_mqtt_event_t e = {}; std::string b = a; e.data = &b[0]; e.data_len = e.total_data_len = (int)b.size(); if (client && client->on) { inside = true; event(MQTT_EVENT_DATA, e); inside = false; } }
     else if (w == "got") { esp_mqtt_event_t e = {}; e.msg_id = atoi(a.c_str()); { std::lock_guard<std::mutex> g(api); if (client) client->waiting.erase(e.msg_id); } event(MQTT_EVENT_PUBLISHED, e); }

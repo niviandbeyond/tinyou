@@ -53,15 +53,15 @@ const char* DOWN = "tinyou/desk/down";
 const int PHONES = 8, WAITING = 16;
 const uint32_t PAIR_MS = 180000;
 
-struct Mail { Message m; int64_t sent; };
-struct Said { char id[16], text[Away::TEXT + 1]; };
+struct Mail { Message m; int64_t sent; bool helper; };
+struct Said { char id[16], text[Away::TEXT + 1]; bool helper; };
 struct Reply { Said what; char phone[9]; uint64_t n; int ticket; };         // ticket = the number MQTT gave it, 0 = not on its way
 
 Preferences store;
 SemaphoreHandle_t lock = xSemaphoreCreateRecursiveMutex();                 // MQTT, the page and the screen run beside each other
 struct Guard { Guard() { xSemaphoreTakeRecursive(lock, portMAX_DELAY); } ~Guard() { xSemaphoreGiveRecursive(lock); } };
 QueueHandle_t mail, spoken;                                                  // in, and the replies picked on the screen. So the drawing never waits for the lock
-std::atomic<int> count_{0};
+std::atomic<int> count_{0}, helper_{-1};
 std::atomic<bool> paired{false};
 esp_mqtt_client_handle_t mqtt = nullptr;
 String host, cert, key, pageAt, code_, him_, her_;
@@ -74,12 +74,13 @@ Reply reply[WAITING];
 int replies = 0;
 int early[8], earlyAt = 0;                                                  // answers that came before their ticket was written down
 std::atomic<int> state_{Away::Off};
-std::atomic<bool> paused_{false}, resting_{false};
+std::atomic<bool> paused_{false}, resting_{false}, awake_{true};
 
 uint64_t now() { timeval t; gettimeofday(&t, nullptr); return (uint64_t)t.tv_sec * 1000 + t.tv_usec / 1000; }
 bool clockSet() { return time(nullptr) > 1780000000; }
 
-void keepPhones() { count_ = phoneCount; store.putBytes("phones", phones, phoneCount * sizeof(Lock::Phone)); if (!phoneCount) store.remove("phones"); }
+int helperAt() { for (int i = 0; i < phoneCount; i++) if (phones[i].helper) return i; return -1; }
+void keepPhones() { count_ = phoneCount; helper_ = helperAt(); store.putBytes("phones", phones, phoneCount * sizeof(Lock::Phone)); if (!phoneCount) store.remove("phones"); }
 void keepReplies() { store.putBytes("replies", reply, replies * sizeof(Reply)); if (!replies) store.remove("replies"); }
 
 Lock::Phone* find(const char* id) {
@@ -162,9 +163,20 @@ void arrived(const char* json) {
     if (full || !uxQueueSpacesAvailable(mail)) { full = true; return; }               // it stays in the mailbox. Later ones wait too, so the order holds
     if (Lock::open(*p, n, c, words, sizeof words)) {
       Mail m;
+      bool ping = false;
       Lock::mark(*p, n);
       bool good = readMessage(words, m.m);
-      if (good && !strcmp(m.m.action, "hello")) {
+      if (good && p->helper && p != &coming && !strcmp(m.m.action, "ping")) {           // asks often, so nothing is written to flash for it
+        uint64_t at = Lock::next(*p, now());
+        snprintf(words, sizeof words, "v=1&say=here&awake=%d", (int)awake_);
+        if (Lock::seal(*p, at, words, c, sizeof c)) {
+          String s = String("{\"t\":\"say\",\"id\":\"") + p->id + "\",\"n\":" + String(at) + ",\"c\":\"" + c + "\"}";
+          esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true);
+        }
+        ping = true;
+      } else if (good && !strcmp(m.m.action, "hello")) {
+        int old = p == &coming && coming.helper ? helperAt() : -1;                       // one helper at a time
+        if (old >= 0) { memmove(phones + old, phones + old + 1, (--phoneCount - old) * sizeof *phones); tellAgain = true; }
         if (p == &coming && phoneCount < PHONES) {
           p = &phones[phoneCount++];
           *p = coming;
@@ -176,9 +188,10 @@ void arrived(const char* json) {
         keepReplies();
       } else if (good && p != &coming) {
         m.sent = min((int64_t)(n / 1000), (int64_t)time(nullptr));
+        m.helper = p->helper;
         xQueueSend(mail, &m, 0);
       }
-      keepPhones();
+      if (!ping) keepPhones();
     }
   }
   String s = String("{\"t\":\"ok\",\"id\":\"") + id + "\",\"n\":" + num + "}";           // also for one that does not open, or it would come for ever
@@ -367,6 +380,7 @@ void run(void*) {
       store.clear();
       cert = key = host = pageAt = "";
       phoneCount = replies = count_ = 0;
+      helper_ = -1;
       coming = {};
       state_ = Away::Off;
       continue;
@@ -383,7 +397,8 @@ void run(void*) {
     Said what;
     while (xQueueReceive(spoken, &what, 0) == pdTRUE) {
       Guard g;
-      for (int i = 0; i < phoneCount; i++) add(what, phones[i]);
+      for (int i = 0; i < phoneCount; i++) if (!phones[i].helper) add(what, phones[i]);
+      if (what.helper && helperAt() >= 0) { what.text[0] = 0; add(what, phones[helperAt()]); }
       tidy();
       keepPhones();
     }
@@ -404,7 +419,7 @@ void Away::begin(const char* him, const char* her) {
   host = store.getString("host", "");
   pageAt = store.getString("page", "");
   size_t n = store.getBytesLength("phones");
-  if (n && n <= sizeof phones && n % sizeof(Lock::Phone) == 0) { store.getBytes("phones", phones, n); count_ = phoneCount = n / sizeof(Lock::Phone); }
+  if (n && n <= sizeof phones && n % sizeof(Lock::Phone) == 0) { store.getBytes("phones", phones, n); count_ = phoneCount = n / sizeof(Lock::Phone); helper_ = helperAt(); }
   n = store.getBytesLength("replies");
   if (n && n <= sizeof reply && n % sizeof(Reply) == 0) { store.getBytes("replies", reply, n); replies = n / sizeof(Reply); }
   String made = String(him) + "|" + her + "|1";                               // the last number changes when letter() writes something else
@@ -438,37 +453,42 @@ void Away::leave() { Guard g; code_ = "-"; }
 Away::State Away::state() { return (State)state_.load(); }
 String Away::page() { Guard g; return pageAt; }
 
-bool Away::take(Message& m, int64_t& sent) {
+bool Away::take(Message& m, int64_t& sent, bool& helper) {
   Mail x;
   if (xQueueReceive(mail, &x, 0) != pdTRUE) return false;
   m = x.m;
   sent = x.sent;
+  helper = x.helper;
   return true;
 }
 
-void Away::said(const char* id, const char* text) {
+void Away::said(const char* id, const char* text, bool helper) {
   Said s = {};
   strlcpy(s.id, id, sizeof s.id);
   strlcpy(s.text, text, sizeof s.text);
+  s.helper = helper;
   if (count_ && clockSet()) xQueueSend(spoken, &s, 0);
 }
 
-String Away::openPairing() {
+String Away::openPairing(bool helper) {
   uint8_t r[40];
   esp_fill_random(r, sizeof r);
   char c[Lock::CODE];
   Guard g;
-  if (phoneCount == PHONES) return "";
+  if (phoneCount == PHONES && !(helper && helperAt() >= 0)) return "";
   Lock::make(coming, r);
+  coming.helper = helper;
   Lock::code(coming, c);
   comingAt = millis();
   tellAgain = true;
   return c;
 }
 
-void Away::closePairing() { Guard g; if (coming.id[0]) { coming = {}; tellAgain = true; } }
+void Away::closePairing() { Guard g; if (coming.id[0] && !coming.helper) { coming = {}; tellAgain = true; } }
 bool Away::takePaired() { return paired.exchange(false); }
 int Away::count() { return count_; }
+int Away::helper() { return helper_; }
+void Away::mood(bool awake) { awake_ = awake; }
 
 void Away::remove(int i) {
   Guard g;

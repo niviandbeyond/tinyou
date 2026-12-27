@@ -19,9 +19,12 @@ It runs on an ESP32 board with a 2.8 inch touch screen. The phone needs no app f
 | **Calendar** | Tap a day to add a reminder: once, every week or every year. Important dates come from the phone |
 | **Festivals and holidays** | The figure celebrates festivals and stays home on public holidays. Days follow rules (the first Monday in September, two days before Easter) or a list, and can be moved or left out on the phone |
 | **On the board** | Menu for messages, calendar, reminders, Wi-Fi and phones |
-| **From anywhere** | Through your own AWS account, locked from end to end. Tested on a computer against an imitated AWS |
+| **From anywhere** | Through your own AWS account, locked from end to end |
+| **Discord** | A Raspberry Pi can run a small bot: a private channel sends hearts, reminders and short notes, and shows what is tapped on the board as an answer. Typed answers never go to Discord |
 
-Planned: a Raspberry Pi at home that keeps locked copies of older messages, and photos.
+**[Step by step guide](docs/guide.md)**: from an empty board to messages from anywhere, Discord, and updates through GitHub.
+
+Planned: one calendar for the phone and the board, and a Raspberry Pi that keeps locked copies of older messages and photos.
 
 ## What you need
 
@@ -80,6 +83,7 @@ Know the limits:
 - **The phone trusts the page.** Whoever controls the AWS account could change it, so protect that account with MFA.
 - **Keys are stored unlocked on the board and the phone.** Someone who takes the board can read them.
 - Anybody with the page's address can see the list of ready-made messages, but no names, pictures or messages. Waiting messages are given out for 14 days at most; AWS erases them up to a few days after that.
+- **What is sent in Discord can be read by Discord** and by the server's administrators. Private words belong on the phone page. The bot's key gets ready-made answers to its own messages only; of a typed answer it learns that there is one.
 - The roles can change any IoT certificate in the account. Use an account without other IoT devices.
 
 ## Challenges, and what solved them
@@ -94,7 +98,9 @@ Know the limits:
 | **iPhone keeps two copies of a page** | A page in Safari and the same page on the Home Screen share nothing. | The page asks for the Home Screen first, and only then shows the scan button. |
 | **Messages through somebody else’s computers** | AWS and Apple carry every message. | Phone and board lock them. The key goes from screen to camera, never over the internet. |
 | **Holidays move every year** | Many follow a rule or the moon, and some get an extra day off. | Rules and lists in one file. Each day can be moved or left out on the phone. |
-| **A home computer that must not break** | The Raspberry Pi already runs other things. | Tinyou works without it. The Pi will only get locked copies and a pass for that one job. |
+| **A home computer that must not break** | The Raspberry Pi already runs other things. | Tinyou works without it. The Pi has a key of its own for Discord and cannot read what the phone and the board say to each other. |
+| **A bot has no camera for the code** | Every phone scans its key from the screen. A Pi cannot, and a key should not be typed or sent. | The Pi asks for it over a USB cable, once. Nobody sees it. |
+| **Questions that bury a message** | The Pi asks now and then if the board is on. With the board off, those questions would fill the mailbox. | It stops asking as soon as one waits. |
 
 How the ESP32 and a Raspberry Pi share the work, with these challenges, is also a [PDF](docs/esp32-and-pi.pdf).
 
@@ -103,7 +109,8 @@ How the ESP32 and a Raspberry Pi share the work, with these challenges, is also 
 ```sh
 MINIZ=/path/to/miniz sh test/run.sh /tmp/tinyou-pictures/frames            # rules, calendar, menu, and every picture against its original
 NODE_PATH=$(npm root -g) node test/page.test.js                            # the page on the board's own Wi-Fi
-node cloud/test/post.test.js                                               # phone, post office and board together; see the top of the file
+node cloud/test/post.test.js                                               # phone, post office, board and Discord bot together; see the top of the file
+python3 pi/test/pair_test.py                                               # the USB step between Pi and board
 ```
 
 ## Where things are
@@ -113,6 +120,7 @@ node cloud/test/post.test.js                                               # pho
 | `board/Tinyou/` | The sketch. `src/tinypeople/` holds the parts, most of them without Arduino code: `Brain` (what the figure does), `Player` (pictures), `Menu` and `Paper` (pages), `Plan` and `Diary` (days), `Away` and `Lock` (AWS), `Home` and `Phones` (Wi-Fi) |
 | `pictures/` | Draws and packs the pictures |
 | `cloud/` | The post office and the page for the phone |
+| `pi/` | `tinyou_link.py` is the locked line for any Python program, `tinyou_discord.py` adds `/tinyou` to any discord.py bot, `bot.py` is a bot with only that, `tinyou-link` fetches the key over USB |
 
 A message is plain text such as `v=1&do=hug`. New fields can be added, and older versions skip what they don't know.
 

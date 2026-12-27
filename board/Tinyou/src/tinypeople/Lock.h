@@ -9,6 +9,7 @@ struct Phone {
   char id[9];                     // public name, small letters and digits
   uint8_t ready;                  // it has said hello
   uint8_t key[32];                // shared only through the code on the screen
+  uint8_t helper;                 // 1 = not somebody's phone but a program (the Discord bot). It never gets typed words. Stands in a gap, so older saved phones still fit
   uint64_t seen[8];               // the newest numbers from this phone, so nothing plays twice
   uint64_t last;                  // the newest number used for it
 };

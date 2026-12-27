@@ -1,0 +1,152 @@
+#!/usr/bin/python3 -I
+"""Links the Discord bot on this Pi to the Tinyou desk screen, over a USB cable, once. Also: sudo tinyou-link off
+
+The screen makes a key and hands it over through the cable. It is never shown and never leaves this Pi.
+Afterwards the screen can stand anywhere with Wi-Fi: the two talk through AWS, locked from end to end."""
+import fcntl
+import glob
+import json
+import os
+import re
+import select
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+ROOT = os.environ.get("TINYOU_ROOT", "")                    # only the test sets these two
+PORTS = os.environ.get("TINYOU_PORTS", "/dev/ttyUSB* /dev/ttyACM*").split()
+HOME = "/opt/tinyou"                                        # where the bot is; these five are all there is to change
+SECRET = "/etc/tinyou/link.json"
+KEY = ROOT + SECRET
+UNIT = "tinyou-bot"
+MORE = f"{ROOT}/etc/systemd/system/{UNIT}.service.d/tinyou.conf"
+LIVE, FILE = "tinyou", "status.json"                        # in /run: when the screen was last seen, for a page of your own
+STATUS = f"{ROOT}/run/{LIVE}/{FILE}"
+BOT = "Install the bot first."
+ANSWER = re.compile(rb"\[helper\] (?:(https://[a-z0-9.-]+|http://127\.0\.0\.1:\d+) (tinyou:[a-z2-9]{8}\.[\w-]{43})|(wait|full))\s*\r?\n")
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def restart():
+    subprocess.run(["systemctl", "daemon-reload"])
+    return subprocess.run(["systemctl", "restart", UNIT]).returncode == 0
+
+
+def write(path, text, mode):
+    os.makedirs(os.path.dirname(path), mode=0o700 if mode == 0o600 else 0o755, exist_ok=True)
+    with os.fdopen(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
+        f.write(text)
+    os.replace(path + ".new", path)
+
+
+def open_port(path):
+    fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        fcntl.ioctl(fd, termios.TIOCMSET, struct.pack("I", 0))      # both lines at once, or the board restarts
+    except OSError:
+        pass                                                        # a port without these lines
+    a = termios.tcgetattr(fd)
+    a[0], a[1], a[2], a[3] = 0, 0, termios.CS8 | termios.CREAD | termios.CLOCAL, 0
+    a[4] = a[5] = termios.B115200
+    termios.tcsetattr(fd, termios.TCSANOW, a)
+    return fd
+
+
+def ask(path, seconds=90):
+    """The page and the code from the screen at this port, or a word on what is wrong."""
+    try:
+        fd = open_port(path)
+    except (OSError, termios.error):
+        return "busy"
+    got, end, asked, told, why = b"", time.time() + seconds, 0, False, "silent"
+    try:
+        while time.time() < end:
+            if time.time() - asked > 5:
+                asked = time.time()
+                os.write(fd, b"\n!helper\n")
+            if select.select([fd], [], [], .5)[0]:
+                got = (got + os.read(fd, 4096))[-4000:]
+            m = ANSWER.search(got)
+            if m and m[1]:
+                return m[1].decode(), m[2].decode()
+            if m:
+                got, why = got[m.end():], m[3].decode()
+                if why == "full":
+                    return why
+                if not told:
+                    told = True
+                    say("The screen is there. Waiting until it is connected to AWS...")
+        return why
+    except OSError:
+        return "gone"
+    finally:
+        os.close(fd)
+
+
+WRONG = {"silent": "The screen did not answer. It needs its newest program first.", "wait": "The screen is not connected to AWS. Check its Wi-Fi page, then run this again.",
+         "full": "Eight phones are added already. Remove one on the screen first.", "gone": "The cable came loose. Run this again.", "busy": "Another program is using the cable. Close it, then run this again."}
+
+
+def link():
+    if not os.path.exists(f"{ROOT}{HOME}/tinyou_link.py"):
+        sys.exit(BOT + " Nothing was changed.")
+    say("Plug the desk screen into a USB port of this Pi. Its picture goes away and comes back; that is normal.")
+    end, ports = time.time() + 180, []
+    while not (ports := sorted(p for g in PORTS for p in glob.glob(g))):
+        if time.time() > end:
+            sys.exit("I see no screen on USB. Use a cable that also carries data. Nothing was changed.")
+        time.sleep(1)
+    time.sleep(1)
+    why = "silent"
+    for p in ports:
+        found = ask(p)
+        if isinstance(found, tuple):
+            break
+        why = found
+    else:
+        sys.exit(WRONG[why] + " Nothing was changed.")
+    say("Got the key. Starting the bot with it...")
+    write(KEY, json.dumps({"page": found[0], "code": found[1]}), 0o600)
+    write(MORE, f"[Service]\nLoadCredential=tinyou:{SECRET}\nRuntimeDirectory={LIVE}\nRuntimeDirectoryPreserve=yes\nEnvironment=TINYOU_STATUS={STATUS}\n", 0o644)
+    began = time.time()
+    if not restart():
+        sys.exit("The Discord bot did not start. Look at: journalctl -u " + UNIT + " -n 12")
+    while time.time() < began + 150:
+        try:
+            if os.path.getmtime(STATUS) >= began - 1:
+                say("\n\033[1;32mDONE. The Pi and the desk screen are linked.\033[0m\nPut the screen back in its place. In Discord, type: /tinyou setup")
+                return
+        except OSError:
+            pass
+        time.sleep(1)
+    sys.exit("The screen did not confirm the link. Leave it plugged in and run this again.")
+
+
+def off():
+    for p in (KEY, MORE, STATUS):
+        try:
+            os.remove(p)
+        except FileNotFoundError:
+            pass
+    restart()
+    say("The link is gone from this Pi. If Discord still stands in the list of phones on the screen, remove it there too.")
+
+
+def main():
+    if os.geteuid() and not ROOT:
+        os.execvp("sudo", ["sudo", os.path.realpath(__file__), *sys.argv[1:]])
+    if sys.argv[1:] == ["off"]:
+        off()
+    elif sys.argv[1:]:
+        sys.exit("Use: sudo tinyou-link   or: sudo tinyou-link off")
+    else:
+        link()
+
+
+if __name__ == "__main__":
+    main()

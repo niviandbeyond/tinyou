@@ -256,9 +256,11 @@ static void note(const char* id, bool mine, uint32_t at, const char* text = null
   typedNew |= text && *text;
 }
 
+static bool discord = false;                           // the newest message came through Discord: one answer goes back there too
 static void say(const TalkReply& r, uint32_t now) {
   Phones::said(r.id, clockNow);
-  Away::said(r.id);
+  Away::said(r.id, "", discord);
+  discord = false;
   note(r.id, true, clockNow);
   brain.setLow(false, now);
   brain.react(r.does, now);
@@ -305,13 +307,15 @@ static int notes = 0;                                  // typed messages that ca
 static bool receive(uint32_t now) {                    // an unknown action does nothing
   static Message m;
   static uint32_t at = 0;
+  static bool helper = false;
   static bool holding = false;                         // one that waits because she still has three to play
   bool any = false;
   for (;;) {
     int64_t sent;
     if (!holding) {
+      helper = false;
       if (Phones::take(m)) at = clockNow;
-      else if (Away::take(m, sent)) at = clockNow ? sent + (clockNow - time(nullptr)) : 0;
+      else if (Away::take(m, sent, helper)) at = clockNow ? sent + (clockNow - time(nullptr)) : 0;
       else return any;
     }
     Brain::Answer a = brain.act(m.action, now);
@@ -319,6 +323,7 @@ static bool receive(uint32_t now) {                    // an unknown action does
     if (holding) return any;
     if (a == Brain::Ok) {
       note(m.action, false, at, m.text);
+      discord = helper;
       notes += m.text[0] != 0;
       any = true;
     }
@@ -328,7 +333,8 @@ static bool receive(uint32_t now) {                    // an unknown action does
 // Typed words go to her phones, on the hotspot and anywhere.
 static void write(const char* words, uint32_t now) {
   Phones::said("text", clockNow, words);
-  Away::said("text", words);
+  Away::said("text", words, discord);                    // Discord learns only that there is a typed answer
+  discord = false;
   note("text", true, clockNow, words);
   brain.answered(now);
   brain.setLow(false, now);
@@ -364,7 +370,7 @@ static void pages(uint32_t now) {
     checked = now;
     Menu::Net net = (Menu::Net)Home::state();
     String name = Home::name();
-    bool other = f.now / 60 != clockNow / 60 || f.fresh != brain.missed() || f.phones != Phones::count() || f.done != ticked || f.net != net || name != f.netName || f.away != (Menu::Reach)Away::state() || f.awayPhones != Away::count();
+    bool other = f.now / 60 != clockNow / 60 || f.fresh != brain.missed() || f.phones != Phones::count() || f.done != ticked || f.net != net || name != f.netName || f.away != (Menu::Reach)Away::state() || f.awayPhones != Away::count() || f.helper != Away::helper();
     f.now = clockNow;
     f.fresh = brain.missed();
     f.phones = Phones::count();
@@ -374,6 +380,7 @@ static void pages(uint32_t now) {
     f.netSignal = Home::signal();
     f.away = (Menu::Reach)Away::state();
     f.awayPhones = Away::count();
+    f.helper = Away::helper();
     strlcpy(f.netName, name.c_str(), sizeof f.netName);
     if (menu->page() == Menu::Wifi && f.near < 0) { f.near = Home::nearby(f.nearName, Menu::NEAR); other |= f.near >= 0; }
     if (other && !menu->typing() && menu->page() != Menu::PageCode && menu->page() != Menu::KeyCode) menu->changed();
@@ -427,6 +434,7 @@ static void people(uint32_t now) {
   static int shownClip = -1, shownFrame = -1, shownMissed = 0;
   touched(now);
   if (view != View::People) return;
+  if (Away::takePaired()) return go(View::Added, now);     // the helper, over the cable
   receive(now);
   followDay(now);
   brain.update(now);
@@ -464,6 +472,7 @@ static void backlight(uint32_t now) {
   static uint32_t at = 0;
   if (now - at < 12) return;
   at = now;
+  Away::mood(!brain.asleep());
   int want = view == View::People && brain.asleep() ? BRIGHT_ASLEEP : BRIGHT_AWAKE;
   if (light == want) return;
   light += constrain(want - light, -3, view == View::People && brain.arriving() ? 2 : 12);
@@ -539,6 +548,13 @@ static void drawAll() {
   Serial.printf("[meter] all %lu pictures: %.2f ms each, of which the screen wires %.2f, worst %.1f in %s\n", n, (micros() - began) / 1000.0 / n, wire / 1000.0 / n, worst / 1000.0, where);
 }
 
+// The Raspberry Pi asks for its own code over the USB cable, as a line: !helper. The answer holds a key, so it is given only when asked for.
+static void helperCode() {
+  String code = Away::state() == Away::On ? Away::openPairing(true) : "";
+  if (code.length()) Serial.println("[helper] " + Away::page() + " " + code);
+  else Serial.println(Away::state() == Away::On ? "[helper] full" : "[helper] wait");
+}
+
 // A board code from AWS can also come over the USB cable, as a line: !join CODE. Then nobody has to carry it to a phone.
 // Everything from the cable is read here, so no letter of a code can go missing. Gives the last letter outside such a line, or 0.
 static char cable(uint32_t now) {
@@ -555,6 +571,7 @@ static char cable(uint32_t now) {
     line[n] = 0;
     n = 0;
     if (!strncmp(line, "!join ", 6)) Serial.println(Away::join(line + 6) ? "[aws] a code came over the cable" : "[aws] that is not a board code");
+    if (!strcmp(line, "!helper")) helperCode();
     memset(line, 0, sizeof line);
   }
   static int told = -1;

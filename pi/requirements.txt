@@ -1,0 +1,3 @@
+aiohttp>=3.14
+cryptography>=51
+discord.py>=2.7,<3
