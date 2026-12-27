@@ -325,7 +325,7 @@ static bool buttons(uint32_t now) {
   songShown = false;
   if (n == 3 && song.title[0]) {
     uint8_t art[Away::COVER];
-    bool have = song.cover && Away::cover(art);
+    bool have = Away::cover(art, song.cover);
     uint8_t* to = player.addTop(SONG_X - Menu::DISC / 2, SONG_Y - Menu::DISC / 2, Menu::DISC, Menu::DISC, Menu::discColors(have ? art : nullptr));
     if (to) { Menu::disc(to, have ? art + 32 : nullptr); songShown = true; }
   }
