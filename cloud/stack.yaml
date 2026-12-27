@@ -151,7 +151,7 @@ Resources:
               - { Effect: Allow, Action: [ssm:GetParameter, ssm:PutParameter, ssm:DeleteParameter], Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/push-key' }
               - { Effect: Allow, Action: [amplify:CreateDeployment, amplify:StartDeployment, amplify:GetJob], Resource: !Sub '${Page.Arn}/*' }
               - { Effect: Allow, Action: [iot:DetachPolicy, iot:UpdateCertificate, iot:DeleteCertificate], Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:cert/*' }
-              - { Effect: Allow, Action: iot:ListTargetsForPolicy, Resource: !GetAtt BoardPolicy.Arn }
+              - { Effect: Allow, Action: iot:ListTargetsForPolicy, Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:policy/${BoardPolicy}' }      # the same as its Arn, but an update need not read the policy for it
   Setup:
     Type: AWS::Lambda::Function
     Properties:
