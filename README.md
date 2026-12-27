@@ -8,6 +8,8 @@ It runs on an ESP32 board with a 2.8 inch touch screen. The phone needs no app f
 
 **Try it:** plug in a board and load it from your browser at **[niviandbeyond.github.io/tinyou](https://niviandbeyond.github.io/tinyou/)**. Then follow the **[step by step guide](docs/guide.md)**.
 
+> **Early version.** This version passes its tests on a computer, but has not been tried on a real board yet. An earlier one runs on an E32R28T. If something goes wrong, please [open an issue](https://github.com/niviandbeyond/tinyou/issues) and say which board you have.
+
 ![How Tinyou works](docs/how-it-works.svg)
 
 ![The AWS side: what the stack makes and what each part may do](docs/aws.svg)
@@ -31,7 +33,7 @@ It runs on an ESP32 board with a 2.8 inch touch screen. The phone needs no app f
 | [Discord](addons/discord/README.md) | Hearts, notes and reminders from a private channel, through a Raspberry Pi |
 | [Vector](addons/vector/README.md) | A separate project for the Vector robot. Tinyou does not need it |
 
-[How to turn one on](addons/README.md), and what each one costs you in privacy.
+[How to turn one on](docs/guide.md#6-add-ons) with one small file, and what each one costs you in privacy.
 
 Planned: a Raspberry Pi that keeps locked copies of older messages and photos.
 

@@ -86,7 +86,20 @@ Up to eight phones can be added. To remove one: Menu, **Phones**, **Remove**, an
 
 ## 6. Add-ons
 
-Spotify and Discord are left out until you ask for them, and need your own build ([part 8](#8-your-own-figure-and-add-ons)). [What each one does, needs and costs you in privacy](../addons/README.md).
+Spotify and Discord are off until you turn them on in one small file, and they need your own build ([part 8](#8-your-own-figure-and-add-ons)). [What each one does and costs you in privacy](../addons/README.md).
+
+Start from the ready example, in which both are off:
+
+```sh
+mkdir -p mine && cp addons/addons.json mine/addons.json
+```
+
+| To turn on | Change this in `mine/addons.json` | Then |
+|---|---|---|
+| **Spotify** | `"client_id": "..."` with the client ID of your own Spotify app | Build the board and the AWS file, and [connect the phone](../addons/spotify/README.md#set-it-up) |
+| **Discord** | `"discord": true` | Build the board, and [set up the bot](../addons/discord/README.md#make-the-bot) |
+
+Git ignores `mine/`, so your settings stay with you. To turn one off again, see [here](../addons/README.md#turn-one-off).
 
 ## 7. Updates through GitHub
 
