@@ -71,7 +71,7 @@ class Tinyou:
             return
         try:
             self.link = Link(self.key, os.path.join(self.folder, "tinyou.json"), http, self.status)
-        except (ValueError, KeyError, TypeError) as err:
+        except Exception as err:                                       # a damaged key must not stop the rest of the bot
             print(f"tinyou key: {type(err).__name__}", flush=True)
             return
         self.task = asyncio.create_task(self.link.run(self.show))
@@ -129,7 +129,7 @@ class Tinyou:
             await it.followup.send("⚠️ " + WHY[how])
             return
         emoji, label = self.link.words["all"].get(act, ("💌", act))
-        late = "\nThe screen is offline. It gets this when it is back." if self.link.waiting else ""
+        late = "\nThe screen is offline. It gets this when it is back." if self.link.waiting > 1 or (self.link.data["seen"] and not self.link.lately) else ""
         await it.followup.send(f"{emoji} {discord.utils.escape_markdown(text) if text else label}{late}")
 
     async def press(self, it, act):

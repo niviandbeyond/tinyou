@@ -257,9 +257,9 @@ static void note(const char* id, bool mine, uint32_t at, const char* text = null
 }
 
 static bool discord = false;                           // the newest message came through Discord: one answer goes back there too
-static void say(const TalkReply& r, uint32_t now) {
+static void say(const TalkReply& r, uint32_t now, bool answer) {
   Phones::said(r.id, clockNow);
-  Away::said(r.id, "", discord);
+  Away::said(r.id, "", discord && answer);               // something said out of the blue is for the phone alone
   discord = false;
   note(r.id, true, clockNow);
   brain.setLow(false, now);
@@ -280,7 +280,7 @@ static void touched(uint32_t now) {
   talk.tap(x, y, now, sent);
   if (answering) brain.answered(now);
   if (!sent) return;
-  say(*sent, now);
+  say(*sent, now, answering);
 }
 
 // Shows the buttons that fit now. true = they changed, so everything is drawn again.
@@ -331,9 +331,9 @@ static bool receive(uint32_t now) {                    // an unknown action does
 }
 
 // Typed words go to her phones, on the hotspot and anywhere.
-static void write(const char* words, uint32_t now) {
+static void write(const char* words, uint32_t now, bool answer) {
   Phones::said("text", clockNow, words);
-  Away::said("text", words, discord);                    // Discord learns only that there is a typed answer
+  Away::said("text", words, discord && answer);                    // Discord learns only that there is a typed answer
   discord = false;
   note("text", true, clockNow, words);
   brain.answered(now);
@@ -397,9 +397,9 @@ static void pages(uint32_t now) {
     case Menu::Play: go(View::People, now); brain.actNow(w.id, now); return;
     case Menu::Reply:
       brain.answered(now);
-      for (auto& r : TALK_REPLIES) if (!strcmp(r.id, w.id)) { talk.close(); say(r, now); break; }
+      for (auto& r : TALK_REPLIES) if (!strcmp(r.id, w.id)) { talk.close(); say(r, now, true); break; }
       return go(View::People, now);
-    case Menu::Send: write(menu->words(), now); return go(View::People, now);
+    case Menu::Send: write(menu->words(), now, w.number); return go(View::People, now);
     case Menu::Keep: {
       bool ok = diary.set(w.number, menu->entry(), clockNow / 86400);
       if (ok) keepDiary();

@@ -750,7 +750,7 @@ void Menu::tap(int x, int y, uint32_t now) {
     case WRITE: from_ = page_; go(Write); keys_ = 1; break;
     case SEND:
       if (strspn(typed_, " ") == n) break;
-      if (noting()) { strcpy(draft_.text, typed_ + strspn(typed_, " ")); go(Form); } else ask(Send);
+      if (noting()) { strcpy(draft_.text, typed_ + strspn(typed_, " ")); go(Form); } else ask(Send, nullptr, from_ == Message1 || from_ == Replies);
       break;
     case NEW: add(page_ == OneDay ? day_ : today()); break;
     case WORDS:

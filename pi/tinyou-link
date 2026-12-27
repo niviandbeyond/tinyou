@@ -112,7 +112,8 @@ def link():
         sys.exit(WRONG[why] + " Nothing was changed.")
     say("Got the key. Starting the bot with it...")
     write(KEY, json.dumps({"page": found[0], "code": found[1]}), 0o600)
-    write(MORE, f"[Service]\nLoadCredential=tinyou:{SECRET}\nRuntimeDirectory={LIVE}\nRuntimeDirectoryPreserve=yes\nEnvironment=TINYOU_STATUS={STATUS}\n", 0o644)
+    # SetCredential: without the key the bot still starts. The folder is not preserved, because then only root could open it.
+    write(MORE, f"[Service]\nLoadCredential=tinyou:{SECRET}\nSetCredential=tinyou:\nRuntimeDirectory={LIVE}\nEnvironment=TINYOU_STATUS={STATUS}\n", 0o644)
     began = time.time()
     if not restart():
         sys.exit("The Discord bot did not start. Look at: journalctl -u " + UNIT + " -n 12")
@@ -128,7 +129,7 @@ def link():
 
 
 def off():
-    for p in (KEY, MORE, STATUS):
+    for p in (MORE, KEY, STATUS):
         try:
             os.remove(p)
         except FileNotFoundError:

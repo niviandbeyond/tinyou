@@ -19,7 +19,7 @@ class Menu {
  public:
   enum Page : uint8_t { Start, Messages, Message1, Replies, Calendar, Month, Reminders, Wifi, Keys, Phones, PageCode, KeyCode, Remove, Write, OneDay, Pick, Form, Due };
   enum What : uint8_t { Nothing, Close, Say, Play, Reply, Tick, Join, Leave, Look, AddPhone, Aim, NewKey, DropPhone, Send, Keep, Drop, Done, Later };
-  struct Wish { What what = Nothing; const char* id = nullptr; int number = 0; };    // id: for Play and Reply; number: for Tick and DropPhone, and the place in the diary for Keep (-1 = new), Drop, Done and Later
+  struct Wish { What what = Nothing; const char* id = nullptr; int number = 0; };    // id: for Play and Reply; number: for Tick and DropPhone, and the place in the diary for Keep (-1 = new), Drop, Done and Later. For Send 1 = it answers a message
   enum Net : uint8_t { Off, Joining, Joined, WrongPassword, NotFound, Failed, NoAddress, Weak, Unsupported };       // the same order as Home::State
   enum Reach : uint8_t { AwayOff, AwayNoWifi, AwayJoining, AwayConnecting, AwayOn, AwayWrongCode, AwayFailed };     // the same order as Away::State
   static const int NEAR = 12;

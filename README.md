@@ -111,6 +111,7 @@ MINIZ=/path/to/miniz sh test/run.sh /tmp/tinyou-pictures/frames            # rul
 NODE_PATH=$(npm root -g) node test/page.test.js                            # the page on the board's own Wi-Fi
 node cloud/test/post.test.js                                               # phone, post office, board and Discord bot together; see the top of the file
 python3 pi/test/pair_test.py                                               # the USB step between Pi and board
+python3 pi/test/link_test.py                                               # what the Pi does when AWS or the board misbehave
 ```
 
 ## Where things are

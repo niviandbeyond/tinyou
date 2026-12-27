@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 NOTE_BYTES = 160
+MOST = 10                           # so many of ours may wait. The mailbox holds 60, and the phones need it too
 SOON, QUIET = 4, 60                 # seconds between two looks: just after something was sent, and the rest of the day
 PING = 600                          # how often the screen is asked how it is. Each time costs a few requests at AWS
 PAIRING = 240                       # so long the post office may not know a new key yet
@@ -90,7 +91,11 @@ class Link:
     @property
     def online(self):
         """The screen took everything, and answered not long ago."""
-        return self.linked and not self.waiting and self.clock() - self.data["seen"] < PING + 3 * QUIET
+        return self.linked and not self.waiting and self.lately
+
+    @property
+    def lately(self):
+        return self.clock() - self.data["seen"] < PING + 3 * QUIET
 
     def save(self, **changes):
         self.data.update(changes)
@@ -106,7 +111,12 @@ class Link:
             found = {}
             for file, name in (("config.js", "TINYOU"), ("words.js", "WORDS")):
                 async with self.http.get(f"{self.page}/{file}", allow_redirects=False, timeout=aiohttp.ClientTimeout(total=20)) as r:
-                    text = (await r.content.read(200_000)).decode() if r.status == 200 else ""
+                    text = ""
+                    if r.status == 200:
+                        whole = b""
+                        while len(whole) < 200_000 and (part := await r.content.read(50_000)):      # one read gives only what is there already
+                            whole += part
+                        text = whole.decode()
                 found[name] = json.JSONDecoder().raw_decode(text, text.index(name + "=") + len(name) + 1)[0]
             if not POST.fullmatch(found["TINYOU"]["api"]):
                 raise ValueError("odd address")
@@ -137,12 +147,15 @@ class Link:
             return Unlinked
         if not re.fullmatch(r"[a-z0-9-]{1,15}", action) or len(text.encode()) > NOTE_BYTES or (action == "text") != bool(text.strip()):
             raise ValueError("not a message")
+        if self.waiting >= MOST:
+            return Full
         try:
             code = await self._post(f"v=1&do={action}" + ("&t=" + quote(text, safe="") if text else ""))
         except (ConnectionError, aiohttp.ClientError, asyncio.TimeoutError):
             return Offline
         if code == 200:
             self.save(message=int(self.clock()))
+            self.waiting += 1                                          # until the next look says otherwise
             self.busy_until = self.clock() + 120
             self.wake.set()
         return {200: Sent, 429: Full}.get(code, Unlinked)
@@ -150,12 +163,13 @@ class Link:
     async def look(self):
         """One look in the mailbox. Gives the answers that came."""
         if not self.data["linked"]:
-            if self.clock() - self.greeted > 20:
-                if await self._post("v=1&do=hello") != 200:            # the screen may not have told the post office about this key yet
-                    if self.clock() - self.data["since"] > PAIRING:
-                        self.save(gone=True)
+            if self.clock() - self.greeted > 20 and not self.waiting:
+                code = await self._post("v=1&do=hello")
+                if code == 401 and self.clock() - self.data["since"] > PAIRING:      # before that the screen may not have told the post office about this key yet
+                    self.save(gone=True)
+                if code != 200:
                     return []
-                self.greeted = self.clock()
+                self.greeted, self.waiting = self.clock(), 1
         code, box = await self._call("inbox", {"got": self.data["got"][-100:]})
         if code == 401 and self.data["linked"]:                        # removed on the desk screen
             self.save(gone=True)
@@ -164,12 +178,14 @@ class Link:
             return []
         self.waiting, out, got, seen = int(box.get("waiting", 0)), [], [], {}
         for m in box.get("said", []):
+            if type(m["n"]) is not int or not 0 < m["n"] < 2**53:
+                continue
             got.append(m["n"])
             if m["n"] in self.data["got"]:
                 continue
             try:
                 f = {k: v[0] for k, v in parse_qs(self.keys.open(m["n"], m["c"])).items()}
-            except (InvalidTag, ValueError):
+            except (InvalidTag, ValueError, TypeError, AttributeError):
                 continue                                               # not from our screen: thrown away
             seen["seen"] = max(self.data["seen"], seen.get("seen", 0), min(m["n"] / 1000, self.clock()))
             if f.get("say") == "here":
@@ -183,7 +199,8 @@ class Link:
             self.save(got=got, **seen)                                 # before they are shown, so nothing is shown twice
         if self.linked and not self.waiting and self.clock() - self.pinged > PING:       # never while something waits: a full mailbox would keep the phones out
             self.pinged, self.busy_until = self.clock(), max(self.busy_until, self.clock() + 2 * SOON)
-            await self._post("v=1&do=ping")
+            if await self._post("v=1&do=ping") == 200:
+                self.waiting = 1
         return out
 
     def tell(self):
@@ -209,7 +226,7 @@ class Link:
                     except Exception as err:                           # one that cannot be shown must not stop the rest
                         print(f"tinyou show: {type(err).__name__}", flush=True)
                 failed = 0
-            except (ConnectionError, aiohttp.ClientError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as err:
+            except Exception as err:                                   # whatever comes back, the next look may work
                 failed += 1
                 if failed == 1:
                     print(f"tinyou: {type(err).__name__}", flush=True)
