@@ -185,18 +185,21 @@ void entry(const char* json, char* c, size_t room) {
 
 // What she plays. The post office answers only when it was asked.
 void song(const char* json, char* c, size_t room, char* words, size_t most) {
-  char id[12], v[24], n[8];
+  char id[12], v[24], n[12];
   static Away::Song s;
   if (!field(json, "id", id, sizeof id) || strcmp(id, songOf.id)) return;
-  if (field(json, "off", n, sizeof n)) return noSong();                               // she turned it off
+  if (field(json, "off", n, sizeof n)) { Serial.println("[song] no longer shared"); return noSong(); }      // she turned it off
+  if (field(json, "e", n, sizeof n)) return (void)Serial.printf("[song] Spotify answered %s\n", n);
   if (!field(json, "v", v, sizeof v) || !field(json, "c", c, room)) return;
   uint64_t at = strtoull(v, nullptr, 10);
-  if (at <= songSeen || !Lock::openShared(songOf.key, id, at, c, words, most)) return;
+  if (at <= songSeen || !Lock::openShared(songOf.key, id, at, c, words, most)) return (void)Serial.println("[song] an answer that does not count");
   songSeen = at;
   s = {};
   int left = readField(words, "left", n, sizeof n) ? atoi(n) : 0;
-  if (readField(words, "t", s.title, sizeof s.title)) { readField(words, "by", s.by, sizeof s.by); readField(words, "u", s.link, sizeof s.link); songWait = min(max(left + 2, 5), 45) * 1000; }
-  else { s = {}; songWait = 90000; }
+  if (readField(words, "t", s.title, sizeof s.title)) { readField(words, "by", s.by, sizeof s.by); readField(words, "u", s.link, sizeof s.link); songWait = min(max(left + 2, 5), 30) * 1000; }
+  else { s = {}; songWait = 20000; }
+  if (s.title[0] || !readField(words, "w", n, sizeof n)) strcpy(n, s.title[0] ? "one plays" : "quiet");
+  Serial.printf("[song] %s\n", n);                                                  // never which
   xQueueOverwrite(songs, &s);
 }
 
@@ -245,7 +248,7 @@ void arrived(const char* json) {
         char k[48];
         uint8_t new_[32];
         if (!readField(words, "t", k, sizeof k)) {}
-        else if (Lock::keyFrom(k, new_)) { strcpy(songOf.id, p->id); memcpy(songOf.key, new_, 32); store.putBytes("song", &songOf, sizeof songOf); songSeen = 0; songWait = 0; }
+        else if (Lock::keyFrom(k, new_)) { strcpy(songOf.id, p->id); memcpy(songOf.key, new_, 32); store.putBytes("song", &songOf, sizeof songOf); songSeen = 0; songWait = 0; Serial.println("[song] shared"); }
         else if (!strcmp(songOf.id, p->id)) noSong();
       } else if (good && p != &coming) {
         m.sent = min((int64_t)(n / 1000), (int64_t)time(nullptr));
@@ -267,6 +270,7 @@ void heard(void*, esp_event_base_t, int32_t what, void* data) {
     case MQTT_EVENT_CONNECTED: esp_mqtt_client_subscribe_single(mqtt, DOWN, 1); break;
     case MQTT_EVENT_SUBSCRIBED:
       tellAgain = calAsk = true;
+      songWait = 0;
       calSince = calSince > 5000 ? calSince - 5000 : 0;                              // two entries can be stored in one moment
       for (int i = 0; i < replies; i++) reply[i].ticket = 0;                          // what was not confirmed goes again; the mailbox keeps one of each
       state_ = Away::On;
@@ -408,7 +412,7 @@ void post() {
     if (esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true) < 0) calAsk = true;
   }
   if (songOf.id[0] && awake_ && millis() - songAt >= songWait) {                      // while somebody may look at the screen
-    { Guard g; char k[Lock::BADGE]; Lock::keyText(songOf.key, k); s = String("{\"t\":\"song?\",\"id\":\"") + songOf.id + "\",\"k\":\"" + k + "\"}"; songAt = millis(); songWait = 120000; }
+    { Guard g; char k[Lock::BADGE]; Lock::keyText(songOf.key, k); s = String("{\"t\":\"song?\",\"id\":\"") + songOf.id + "\",\"k\":\"" + k + "\"}"; songAt = millis(); songWait = 30000; Serial.println("[song] asks"); }
     esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 0, 0, true);
   }
   static Diary::Row r;

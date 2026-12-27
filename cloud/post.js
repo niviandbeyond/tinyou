@@ -91,7 +91,7 @@ async function playing(e) {
     if (!await update('SET #l = :l', '#v = :v AND (attribute_not_exists(#l) OR #l < :n)', { '#l': 'busy', '#v': 'v' }, { ':v': v, ':l': now + 12000, ':n': now })) return false;      // two at once would end the sign-in
     const r = await web('https://accounts.spotify.com/api/token', { method: 'POST', signal: AbortSignal.timeout(9000), headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: f.get('r'), client_id: f.get('i') }).toString() });
     if (r.status === 400 && (await r.json()).error === 'invalid_grant') { await noSong(v); await end(); return false; }      // it ended, or she took it back
-    if (r.status !== 200) { console.warn('spotify sign-in answered', r.status); return false; }
+    if (r.status !== 200) { console.warn('spotify sign-in answered', r.status); await toBoard({ t: 'song', id: e.id, e: r.status }); return false; }
     const t = await r.json(), next = Math.max(now, v + 1);
     f.set('a', t.access_token); f.set('x', now + t.expires_in * 1000); if (t.refresh_token) f.set('r', t.refresh_token);
     if (!await update('SET #c = :c, #v = :w REMOVE #l', '#v = :v', { '#c': 'c', '#v': 'v', '#l': 'busy' }, { ':v': v, ':c': lockWith(k, row.id, next, f.toString()), ':w': next })) return false;
@@ -101,13 +101,14 @@ async function playing(e) {
   const look = () => web('https://api.spotify.com/v1/me/player/currently-playing?additional_types=episode', { headers: { authorization: 'Bearer ' + f.get('a') } });
   let r = await look(); if (r.status === 401) { if (!await renew()) return; r = await look(); }
   if (r.status === 403) { await update('SET #n = :n REMOVE #c', '#v = :v', { '#n': 'no', '#c': 'c', '#v': 'v' }, { ':n': 1, ':v': v }); return end(); }      // most likely she is not on the app's list. Her phone says so
-  if (r.status !== 200 && r.status !== 204) return console.warn('spotify answered', r.status);
+  if (r.status !== 200 && r.status !== 204) { console.warn('spotify answered', r.status); return toBoard({ t: 'song', id: e.id, e: r.status }); }
   const p = r.status === 200 ? await r.json() : {}, i = p.is_playing && p.item, words = ['v=1'];
   if (i) {
     const by = plain(i.artists ? i.artists.map(a => a.name).join(', ') : i.show?.name, 60), kind = i.type === 'episode' ? 'episode' : 'track';
     words.push('t=' + encodeURIComponent(plain(i.name, 80) || (kind === 'track' ? 'A song' : 'A podcast')), 'left=' + Math.min(9999, Math.max(0, Math.round((i.duration_ms - p.progress_ms) / 1000) || 0)));
     if (by) words.push('by=' + encodeURIComponent(by)); if (/^[A-Za-z0-9]{10,30}$/.test(i.id || '')) words.push(`u=${kind}/${i.id}`);
   }
+  else words.push('w=' + (r.status === 204 ? 'nothing' : p.item ? 'paused' : 'unknown'));                  // why it is quiet, for the board's cable
   if ((await song())?.id !== e.id) return end();                                           // she turned it off meanwhile
   const at = Date.now(); await toBoard({ t: 'song', id: e.id, v: at, c: lockWith(k, e.id, at, words.join('&')) });
 }
