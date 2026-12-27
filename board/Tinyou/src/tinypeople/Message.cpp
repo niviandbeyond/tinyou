@@ -57,6 +57,16 @@ bool readMessage(const char* text, Message& out) {
   return out.version >= 1 && out.action[0] && (!typed || out.text[0]);
 }
 
+bool readField(const char* text, const char* name, char* out, size_t room) {
+  size_t k = strlen(name);
+  for (; *text; text += strspn(text, "&")) {
+    size_t n = strcspn(text, "&");
+    if (n > k && !memcmp(text, name, k) && text[k] == '=') return words(text + k + 1, n - k - 1, out, room);
+    text += n;
+  }
+  return false;
+}
+
 size_t writeWords(const char* s, char* out, size_t room) {
   size_t n = 0;
   if (!room) return 0;

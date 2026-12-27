@@ -1,5 +1,5 @@
-const $ = i => document.getElementById(i), pause = ms => new Promise(r => setTimeout(r, ms));
-let me, got = [], note = 0, busy = false, shown = '', loud = false, ringing = false;
+const pause = ms => new Promise(r => setTimeout(r, ms));
+let me, tab = 1, got = [], note = 0, busy = false, shown = '', loud = false, ringing = false, daysAt = 0;
 const brief = s => { $('s').textContent = s; note = Date.now() + 3000; };
 const heart = () => { const h = $('h'); h.classList.remove('go2'); void h.offsetWidth; h.classList.add('go2'); };
 const call = (what, body) => fetch(TINYOU.api + what, { method: 'POST', headers: { 'content-type': 'application/json', 'x-id': me.id, 'x-token': me.token }, body: JSON.stringify(body), signal: AbortSignal.timeout(12000) });
@@ -11,9 +11,14 @@ function steps() {                                          // which parts to sh
   $('pair').hidden = !!me || !$('add').hidden;
   $('bell').hidden = !me || !can || !!later || set;
   $('set').hidden = !set;
-  $('talk').hidden = !me || set || !$('bell').hidden;
+  const ready = !!me && !set && $('bell').hidden, who = ready && !!me.her && !me.who; if (!$('edit').hidden && !ready) $('edit').hidden = true;
+  $('who').hidden = !who; $('tabs').hidden = !ready || who || me.who === 'him' || !$('edit').hidden;
+  $('talk').hidden = !ready || who || tab === 2 || me.who === 'him' || !$('edit').hidden; $('days').hidden = !ready || who || !(tab === 2 || me.who === 'him') || !$('edit').hidden;
+  for (const [i, n] of [['t1', 1], ['t2', 2]]) if (tab === n) $(i).setAttribute('aria-current', 'page'); else $(i).removeAttribute('aria-current');
+  for (const [i, a, b, w] of [['wher', me?.her, me?.him, 'I send messages to the desk screen, where ' + me?.him + ' answers.'], ['whim', me?.him, me?.her, 'The desk screen is mine. This phone shows our plans and tells me when something is finished.']]) { $(i).textContent = a || ''; const s = document.createElement('span'); s.textContent = w; $(i).append(s); }
+  $('iam').textContent = me?.who ? 'This is ' + me[me.who] + '’s phone.' : ''; $('swap').hidden = !me?.who;
   $('more').hidden = !me;
-  $('m').classList.toggle('setup', !me || !$('bell').hidden);
+  $('m').classList.toggle('setup', !me || !$('bell').hidden || !$('who').hidden);
   $('on2').hidden = !can;
   $('ring').textContent = can ? 'Notifications are off.' : 'PushManager' in window ? 'Notifications are on.' : '';
   $('t').textContent = me?.her ? 'Little ' + me.her : 'Tinyou';
@@ -29,19 +34,19 @@ async function send(id, label, t, coded) {
   } catch { brief('That did not go. Is this phone online?'); }
 }
 
-const act = id => ACTIONS_ALL[id], ACTIONS_ALL = Object.fromEntries([...WORDS.actions, ...Object.entries(WORDS.act).map(([k, v]) => [k, ...v])].map(([k, e, l]) => [k, [e, l]]));
+const say = id => WORDS.say[id] || NEWS[id], act = id => ACTIONS_ALL[id], ACTIONS_ALL = Object.fromEntries([...WORDS.actions, ...Object.entries(WORDS.act).map(([k, v]) => [k, ...v])].map(([k, e, l]) => [k, [e, l]]));
 async function draw() {
-  const log = (await getLog()).filter(m => m.act ? act(m.act) : WORDS.say[m.say]).slice(-30), sum = log.map(m => m.key).join() + me.him;
+  const log = (await getLog()).filter(m => m.act ? act(m.act) : say(m.say)).slice(-30), sum = log.map(m => m.key).join() + me.him;
   if (sum === shown) return;
   shown = sum; $('log').textContent = $('ans').textContent = '';
   let day = 0;
   for (const m of log) {
     if (m.n - day > 36e5) { const t = document.createElement('time'), d = new Date(m.n); t.textContent = d.toLocaleString([], { weekday: new Date().toDateString() === d.toDateString() ? undefined : 'short', hour: 'numeric', minute: '2-digit' }); $('log').append(t); }
     day = m.n;
-    const p = document.createElement('p'), [e, w] = m.act ? act(m.act) : WORDS.say[m.say]; p.className = m.act ? 'u' : 'd'; p.textContent = m.t ? inColour(m.t) : e + ' ' + w; $('log').append(p);
+    const p = document.createElement('p'), [e, w] = m.act ? act(m.act) : say(m.say); p.className = m.act ? 'u' : 'd'; p.textContent = m.t ? (m.say === 'due' ? e + ' ' : '') + inColour(m.t) : e + ' ' + w; $('log').append(p);
   }
   const last = log[log.length - 1];
-  if (last && !last.act) for (const a of WORDS.say[last.say][2]) if (act(a)) { const b = document.createElement('button'), [e, l] = act(a); b.textContent = e + ' ' + l; b.addEventListener('click', () => send(a, l)); $('ans').append(b); }
+  if (last && !last.act) for (const a of say(last.say)[2] || []) if (act(a)) { const b = document.createElement('button'), [e, l] = act(a); b.textContent = e + ' ' + l; b.addEventListener('click', () => send(a, l)); $('ans').append(b); }
   $('log').scrollTop = 1e6;                                 // after the answers, which take some of its height
 }
 
@@ -51,14 +56,14 @@ async function look() {
   try {
     const r = await call('inbox', { got });
     if (r.status === 401) {                                 // removed on the desk screen, or not known there yet
-      if (Date.now() - (me.since || 0) > 240000) { await forget(); me = null; shown = ''; $('more').setAttribute('aria-expanded', false); steps(); $('s').textContent = $('pe').textContent = 'This phone was removed on the desk screen. Scan a new code to add it again.'; } else $('s').textContent = 'Waiting for the desk screen...';
+      if (Date.now() - (me.since || 0) > 240000) { await forget(); me = null; days = []; shown = ''; $('more').setAttribute('aria-expanded', false); steps(); $('s').textContent = $('pe').textContent = 'This phone was removed on the desk screen. Scan a new code to add it again.'; } else $('s').textContent = 'Waiting for the desk screen...';
       return;
     }
     if (!r.ok) throw 0;
     const s = await r.json(), done = []; let fresh = false;
     for (const m of s.said) { try { const x = await receive(me, m); fresh ||= !!x && x.say !== 'hello'; } catch (x) { if (x.name !== 'OperationError') continue; } done.push(m.n); }        // one that does not open is thrown away
     got = done; me = await getMe(); steps(); await draw();
-    if (fresh && loud) heart(); loud = true;
+    if (fresh && loud) heart(); loud = true; if (fresh || Date.now() - daysAt > 30000) { daysAt = Date.now(); syncDays(); }
     if (Date.now() > note) $('s').textContent = s.waiting ? 'Kept until the desk screen is back online' : 'Everything has arrived';
     if (!s.push && 'PushManager' in window && Notification.permission === 'granted' && !ringing) { ringing = true; bell().catch(() => { }).finally(() => { ringing = false; }); }          // never holds up the messages
   } catch { $('s').textContent = 'Not connected'; } finally { busy = false; }
@@ -68,6 +73,9 @@ async function bell() {
   const w = await navigator.serviceWorker.ready, sub = (await w.pushManager.getSubscription() || await w.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: TINYOU.push })).toJSON();
   await call('push', { sub: { endpoint: sub.endpoint, ...sub.keys } });
 }
+for (const [i, w] of [['wher', 'her'], ['whim', 'him']]) $(i).addEventListener('click', async () => { await ask('me', 'readwrite', s => { const r = s.get('me'); r.onsuccess = () => s.put({ ...r.result, who: w }, 'me'); }); me = await getMe(); steps(); drawDays(true); $('log').scrollTop = 1e6; });
+$('swap').addEventListener('click', async () => { await ask('me', 'readwrite', s => { const r = s.get('me'); r.onsuccess = () => s.put({ ...r.result, who: '' }, 'me'); }); me = await getMe(); $('more').setAttribute('aria-expanded', false); steps(); });
+for (const [i, n] of [['t1', 1], ['t2', 2]]) $(i).addEventListener('click', () => { tab = n; steps(); if (n === 2) { drawDays(true); syncDays(); } $('log').scrollTop = 1e6; });
 $('skip').addEventListener('click', () => { localStorage.setItem('later', '1'); steps(); $('log').scrollTop = 1e6; });
 for (const i of ['more', 'back']) $(i).addEventListener('click', () => { $('more').setAttribute('aria-expanded', $('set').hidden); steps(); $('log').scrollTop = 1e6; });
 for (const [i, e] of [['on', 'be'], ['on2', 'ring']]) $(i).addEventListener('click', async () => { try { if (await Notification.requestPermission() !== 'granted') { $(e).textContent = 'Notifications are off. You can allow them in Settings, under Notifications, Tinyou.'; return; } await bell(); steps(); } catch { $(e).textContent = 'That did not work. Please try again.'; } });
@@ -94,14 +102,14 @@ $('scan').addEventListener('click', async () => {
 // The keyboard covers the page on an iPhone, so the page takes the height that is left.
 const fit = () => { const v = visualViewport, up = innerHeight - v.height > 120; $('m').style.height = up ? v.height + 'px' : ''; $('m').classList.toggle('keys', up); if (up) { scrollTo(0, 0); $('log').scrollTop = 1e6; } };
 visualViewport?.addEventListener('resize', fit);
-$('out').addEventListener('click', async () => { const b = $('out'); if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to remove this phone'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Remove this phone'; }, 4000); return; } await call('leave', {}).catch(() => { }); await forget(); me = null; shown = ''; $('more').setAttribute('aria-expanded', false); steps(); $('s').textContent = ''; });
+$('out').addEventListener('click', async () => { const b = $('out'); if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to remove this phone'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Remove this phone'; }, 4000); return; } await call('leave', {}).catch(() => { }); await forget(); me = null; days = []; shown = ''; $('more').setAttribute('aria-expanded', false); steps(); $('s').textContent = ''; });
 
 noteForm($('note'), (t, coded) => send('text', 'your message', t, coded));
 
 (async () => {
   for (const [id, e, l] of WORDS.actions) { const b = document.createElement('button'), s = document.createElement('span'); s.textContent = e; b.append(s, l); b.addEventListener('click', () => { b.classList.add('sent'); setTimeout(() => b.classList.remove('sent'), 500); send(id, l); }); $('b').append(b); }
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js'); navigator.serviceWorker.addEventListener('message', () => look()); }
-  me = await getMe(); steps(); if (me) await draw();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); });
+  me = await getMe(); days = await getDays(); steps(); if (me) { await draw(); drawDays(true); }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { daysAt = 0; look(); } });
   for (; ;) { if (!document.hidden) await look(); await pause(5000); }
 })();

@@ -90,6 +90,41 @@ bool Lock::open(const Phone& p, uint64_t n, const char* locked, char* words, siz
   return ok;
 }
 
+void Lock::keyText(const uint8_t key[32], char out[BADGE]) { char b[48]; to64(key, 32, b, sizeof b); strcpy(out, b); }
+
+// nonce, locked words, seal. The nonce is random, because several people write with the same key.
+static int sharedTerms(char* out, size_t room, const char* id, uint64_t v) { return snprintf(out, room, "tinyou|cal|%s|%llu", id, (unsigned long long)v); }
+
+bool Lock::sealShared(const uint8_t key[32], const char* id, uint64_t v, const uint8_t nonce[12], const char* words, char* out, size_t room) {
+  uint8_t b[400];
+  char with[56];
+  size_t len = strlen(words);
+  if (len + 28 > sizeof b) return false;
+  int k = sharedTerms(with, sizeof with, id, v);
+  memcpy(b, nonce, 12);
+  mbedtls_gcm_context g;
+  mbedtls_gcm_init(&g);
+  bool ok = !mbedtls_gcm_setkey(&g, MBEDTLS_CIPHER_ID_AES, key, 256) &&
+            !mbedtls_gcm_crypt_and_tag(&g, MBEDTLS_GCM_ENCRYPT, len, b, 12, (const uint8_t*)with, k, (const uint8_t*)words, b + 12, 16, b + 12 + len) && to64(b, len + 28, out, room);
+  mbedtls_gcm_free(&g);
+  return ok;
+}
+
+bool Lock::openShared(const uint8_t key[32], const char* id, uint64_t v, const char* locked, char* words, size_t room) {
+  uint8_t b[LOCKED];
+  char with[56];
+  size_t len;
+  if (!from64(locked, b, sizeof b, len) || len < 29 || len - 28 >= room) return false;
+  len -= 28;
+  int k = sharedTerms(with, sizeof with, id, v);
+  mbedtls_gcm_context g;
+  mbedtls_gcm_init(&g);
+  bool ok = !mbedtls_gcm_setkey(&g, MBEDTLS_CIPHER_ID_AES, key, 256) && !mbedtls_gcm_auth_decrypt(&g, len, b, 12, (const uint8_t*)with, k, b + 12 + len, 16, b + 12, (uint8_t*)words);
+  mbedtls_gcm_free(&g);
+  words[ok ? len : 0] = 0;
+  return ok;
+}
+
 // Messages can overtake each other on the way, so the newest eight numbers are remembered instead of only the last.
 static int oldest(const Lock::Phone& p) { int k = 0; for (int i = 1; i < 8; i++) if (p.seen[i] < p.seen[k]) k = i; return k; }
 bool Lock::fresh(const Phone& p, uint64_t n) {

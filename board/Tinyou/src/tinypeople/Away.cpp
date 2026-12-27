@@ -54,13 +54,13 @@ const int PHONES = 8, WAITING = 16;
 const uint32_t PAIR_MS = 180000;
 
 struct Mail { Message m; int64_t sent; bool helper; };
-struct Said { char id[16], text[Away::TEXT + 1]; bool helper; };
+struct Said { char id[16], text[Away::TEXT + 1]; bool helper; char but[9]; };
 struct Reply { Said what; char phone[9]; uint64_t n; int ticket; };         // ticket = the number MQTT gave it, 0 = not on its way
 
 Preferences store;
 SemaphoreHandle_t lock = xSemaphoreCreateRecursiveMutex();                 // MQTT, the page and the screen run beside each other
 struct Guard { Guard() { xSemaphoreTakeRecursive(lock, portMAX_DELAY); } ~Guard() { xSemaphoreGiveRecursive(lock); } };
-QueueHandle_t mail, spoken;                                                  // in, and the replies picked on the screen. So the drawing never waits for the lock
+QueueHandle_t mail, spoken, calIn, calOut;                                                  // in, and the replies picked on the screen. So the drawing never waits for the lock
 std::atomic<int> count_{0}, helper_{-1};
 std::atomic<bool> paired{false};
 esp_mqtt_client_handle_t mqtt = nullptr;
@@ -72,8 +72,17 @@ bool tellAgain = false;
 bool full = false;                                                          // letters are waiting that did not fit; they are asked for again
 Reply reply[WAITING];
 int replies = 0;
+uint8_t calKey[32];
+uint64_t calSince = 0;                                                      // how far the calendar was read
+bool calAsk = false, calGap = false;
+uint32_t calAskAt = 0;
+std::atomic<bool> calNew{false};
 int early[8], earlyAt = 0;                                                  // answers that came before their ticket was written down
 std::atomic<int> state_{Away::Off};
+std::atomic<int> lineError{0}, tlsError{0};
+std::atomic<bool> stuck_{false};
+uint32_t fine = 0, again = 0;                                               // the last time that nothing was wrong with the line, and when it was last made new
+bool wasOn = false;
 std::atomic<bool> paused_{false}, resting_{false}, awake_{true};
 
 uint64_t now() { timeval t; gettimeofday(&t, nullptr); return (uint64_t)t.tv_sec * 1000 + t.tv_usec / 1000; }
@@ -109,6 +118,7 @@ String letter(Reply& r) {                                                   // "
   Lock::Phone* p = find(r.phone);
   char words[Lock::WORDS + 1], c[Lock::LOCKED];
   int k = snprintf(words, sizeof words, "v=1&say=%s&by=%s&her=%s", r.what.id, him_.c_str(), her_.c_str());
+  if (!strcmp(r.what.id, "hello")) { char b[Lock::BADGE]; Lock::keyText(calKey, b); k += snprintf(words + k, sizeof words - k, "&k=%s", b); }
   if (r.what.text[0] && !writeWords(r.what.text, words + k + 3, sizeof words - k - 3)) return "";
   if (r.what.text[0]) memcpy(words + k, "&t=", 3);
   if (!p || !Lock::seal(*p, r.n, words, c, sizeof c)) return "";
@@ -147,9 +157,31 @@ bool field(const char* json, const char* name, char* out, size_t room) {
   return true;
 }
 
+void newCalendar() {
+  esp_fill_random(calKey, sizeof calKey);
+  store.putBytes("cal", calKey, sizeof calKey);
+  calNew = true;
+}
+
+// One entry of the calendar. "m" says that there are more: they are asked for once this one is taken, so they never pile up here.
+void entry(const char* json, char* c, size_t room) {
+  static Diary::Row r;
+  char v[24], s[24], more[4];
+  r = {};
+  if (!field(json, "id", r.id, sizeof r.id) || !field(json, "v", v, sizeof v) || !field(json, "s", s, sizeof s) || !field(json, "c", c, room)) return;
+  r.v = strtoull(v, nullptr, 10);
+  uint64_t at = strtoull(s, nullptr, 10);
+  r.live = !at;
+  if (!strncmp(r.id, "coming", 6) || !Lock::openShared(calKey, r.id, r.v, c, r.words, sizeof r.words)) {}
+  else if (calGap || xQueueSend(calIn, &r, 0) != pdTRUE) { calGap = true; return; }      // asked for again from the last one that fitted
+  if (at > calSince) calSince = at;
+  if (field(json, "m", more, sizeof more)) calAsk = true;
+}
+
 void arrived(const char* json) {
   char t[8], id[12], num[24];
   static char c[Lock::LOCKED + 1], words[Lock::LOCKED];                               // only the MQTT task comes here, and its stack is small
+  if (field(json, "t", t, sizeof t) && !strcmp(t, "cal")) return entry(json, c, sizeof c);
   if (!field(json, "t", t, sizeof t) || !field(json, "id", id, sizeof id)) return;
   Lock::Phone* p = find(id);
   if (!p) return;
@@ -194,6 +226,7 @@ void arrived(const char* json) {
       if (!ping) keepPhones();
     }
   }
+  Serial.printf("[aws] a message arrived, stack left %u\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
   String s = String("{\"t\":\"ok\",\"id\":\"") + id + "\",\"n\":" + num + "}";           // also for one that does not open, or it would come for ever
   esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true);
 }
@@ -204,13 +237,18 @@ void heard(void*, esp_event_base_t, int32_t what, void* data) {
   switch (what) {
     case MQTT_EVENT_CONNECTED: esp_mqtt_client_subscribe_single(mqtt, DOWN, 1); break;
     case MQTT_EVENT_SUBSCRIBED:
-      tellAgain = true;
+      tellAgain = calAsk = true;
+      calSince = calSince > 5000 ? calSince - 5000 : 0;                              // two entries can be stored in one moment
       for (int i = 0; i < replies; i++) reply[i].ticket = 0;                          // what was not confirmed goes again; the mailbox keeps one of each
       state_ = Away::On;
       break;
     case MQTT_EVENT_PUBLISHED:
       early[earlyAt++ & 7] = e->msg_id;
       for (int i = 0; i < replies; i++) if (reply[i].ticket == e->msg_id) { reply[i].phone[0] = 0; tidy(); break; }
+      break;
+    case MQTT_EVENT_ERROR:
+      lineError = e->error_handle->esp_tls_last_esp_err ? e->error_handle->esp_tls_last_esp_err : -1;      // told by run(): this task's stack is small
+      tlsError = e->error_handle->esp_tls_stack_err;
       break;
     case MQTT_EVENT_DISCONNECTED: if (state_ == Away::On) state_ = Away::Connecting; break;
     case MQTT_EVENT_DATA: {
@@ -326,10 +364,9 @@ void joinNow(const String& code) {
   key = k;
   host = ho;
   pageAt = pa;
-  store.putString("cert", cert);
-  store.putString("key", key);
-  store.putString("host", host);
-  store.putString("page", pageAt);
+  newCalendar();                                                                      // AWS starts with an empty one
+  calSince = 0;
+  if (!store.putString("cert", cert) || !store.putString("key", key) || !store.putString("host", host) || !store.putString("page", pageAt)) Serial.println("[aws] no room to keep this: it is forgotten at the next start");
   state_ = Away::Connecting;
 }
 
@@ -337,6 +374,20 @@ void post() {
   String s;
   { Guard g; if (tellAgain) { tellAgain = false; s = hello(); } }
   if (s.length()) esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true);
+  if (!uxQueueMessagesWaiting(calIn) && (calAsk || calGap) && millis() - calAskAt > 1000) {
+    { Guard g; calAskAt = millis(); calAsk = calGap = false; s = "{\"t\":\"cal?\",\"at\":" + String(calSince) + "}"; }
+    if (esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true) < 0) calAsk = true;
+  }
+  static Diary::Row r;
+  if (xQueueReceive(calOut, &r, 0) == pdTRUE) {
+    std::unique_ptr<char[]> c(new char[600]);
+    uint8_t nonce[12];
+    esp_fill_random(nonce, sizeof nonce);
+    if (Lock::sealShared(calKey, r.id, r.v, nonce, r.words, c.get(), 600)) {
+      s = String("{\"t\":\"cal\",\"id\":\"") + r.id + "\",\"v\":" + String(r.v) + ",\"old\":" + (r.old ? "1" : "0") + ",\"c\":\"" + c.get() + "\"}";
+      esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true);
+    }
+  }
   for (;;) {
     uint64_t n = 0;
     char to[9] = "";
@@ -386,6 +437,7 @@ void run(void*) {
       continue;
     }
     if (todo.length()) { state_ = Away::Joining; joinNow(todo); }
+    if (!host.length() || todo.length()) fine = again = millis();
     if (!host.length()) continue;                                                     // from here on the board has joined
     bool rest = paused_;
     if (rest) { disconnect(); state_ = Away::Connecting; }
@@ -393,12 +445,21 @@ void run(void*) {
     if (rest) {}                                                                      // replies are still taken in below, and go later
     else if (!mqtt) { if (online) { state_ = Away::Connecting; connect(); } else state_ = Away::NoWifi; }
     else if (state_ != Away::On) state_ = online ? Away::Connecting : Away::NoWifi;
+    if (rest || !online || state_ == Away::On) { fine = again = millis(); stuck_ = false; }
+    if (state_ == Away::On) wasOn = true;
+    if (lineError) { Serial.printf("[aws] no line: %x %x, free %u, largest piece %u\n", (int)lineError, (int)tlsError, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)); lineError = 0; }
+    if (millis() - again > 600000) {                                               // ten minutes without: a new start of the line
+      again = millis();
+      disconnect();
+      if (millis() - fine > 1700000 && (wasOn || esp_reset_reason() != ESP_RST_SW)) stuck_ = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 24000;      // measured while the line has no memory
+    }
     if (full && !uxQueueMessagesWaiting(mail)) { Guard g; full = false; tellAgain = true; }
     Said what;
     while (xQueueReceive(spoken, &what, 0) == pdTRUE) {
       Guard g;
-      for (int i = 0; i < phoneCount; i++) if (!phones[i].helper) add(what, phones[i]);
-      if (what.helper && helperAt() >= 0) { what.text[0] = 0; add(what, phones[helperAt()]); }
+      bool shared = !strcmp(what.id, "due") || !strcmp(what.id, "done");                 // about the calendar, which the helper may read
+      for (int i = 0; i < phoneCount; i++) if (!phones[i].helper && strcmp(phones[i].id, what.but)) add(what, phones[i]);
+      if ((what.helper || shared) && helperAt() >= 0) { if (!shared) what.text[0] = 0; add(what, phones[helperAt()]); }
       tidy();
       keepPhones();
     }
@@ -413,20 +474,22 @@ void Away::begin(const char* him, const char* her) {
   her_ = her;
   mail = xQueueCreate(6, sizeof(Mail));
   spoken = xQueueCreate(4, sizeof(Said));
+  calIn = xQueueCreate(3, sizeof(Diary::Row));
+  calOut = xQueueCreate(1, sizeof(Diary::Row));
   store.begin("away", false);
+  if (store.getBytesLength("cal") == sizeof calKey) store.getBytes("cal", calKey, sizeof calKey); else newCalendar();
   cert = store.getString("cert", "");
   key = store.getString("key", "");
   host = store.getString("host", "");
   pageAt = store.getString("page", "");
   size_t n = store.getBytesLength("phones");
   if (n && n <= sizeof phones && n % sizeof(Lock::Phone) == 0) { store.getBytes("phones", phones, n); count_ = phoneCount = n / sizeof(Lock::Phone); helper_ = helperAt(); }
-  n = store.getBytesLength("replies");
-  if (n && n <= sizeof reply && n % sizeof(Reply) == 0) { store.getBytes("replies", reply, n); replies = n / sizeof(Reply); }
-  String made = String(him) + "|" + her + "|1";                               // the last number changes when letter() writes something else
-  if (!(store.getString("made", "") == made)) {                                 // the same number must never lock two different texts
-    for (int i = 0; i < replies; i++) { Lock::Phone* p = find(reply[i].phone); if (p) reply[i].n = Lock::next(*p, now()); }
-    keepReplies();
-    keepPhones();
+  String made = String(him) + "|" + her + "|2";                               // the last number changes when letter() writes something else, or Reply looks different
+  if (store.getString("made", "") == made) {
+    n = store.getBytesLength("replies");
+    if (n && n <= sizeof reply && n % sizeof(Reply) == 0) { store.getBytes("replies", reply, n); replies = n / sizeof(Reply); }
+  } else {                                                                      // the same number must never lock two different texts
+    store.remove("replies");
     store.putString("made", made);
   }
   if (host.length()) state_ = NoWifi;
@@ -445,6 +508,7 @@ bool Away::join(const String& line) {
   return true;
 }
 
+bool Away::stuck() { return stuck_; }
 bool Away::joined() { Guard g; return host.length() > 0; }
 void Away::pause(bool yes) { paused_ = yes; }
 bool Away::resting() { return resting_; }
@@ -462,11 +526,12 @@ bool Away::take(Message& m, int64_t& sent, bool& helper) {
   return true;
 }
 
-void Away::said(const char* id, const char* text, bool helper) {
+void Away::said(const char* id, const char* text, bool helper, const char* but) {
   Said s = {};
   strlcpy(s.id, id, sizeof s.id);
   strlcpy(s.text, text, sizeof s.text);
   s.helper = helper;
+  strlcpy(s.but, but, sizeof s.but);
   if (count_ && clockSet()) xQueueSend(spoken, &s, 0);
 }
 
@@ -488,6 +553,10 @@ void Away::closePairing() { Guard g; if (coming.id[0] && !coming.helper) { comin
 bool Away::takePaired() { return paired.exchange(false); }
 int Away::count() { return count_; }
 int Away::helper() { return helper_; }
+bool Away::share(const Diary::Row& r) { return state_ == On && xQueueSend(calOut, &r, 0) == pdTRUE; }
+bool Away::shared(Diary::Row& r) { return xQueueReceive(calIn, &r, 0) == pdTRUE; }
+bool Away::freshCalendar() { return calNew.exchange(false); }
+void Away::askAll() { Guard g; calSince = 0; calAsk = true; }
 void Away::mood(bool awake) { awake_ = awake; }
 
 void Away::remove(int i) {

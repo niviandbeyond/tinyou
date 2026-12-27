@@ -22,7 +22,15 @@ def ok(x, what):
         print("FAILED", what)
 
 
+def days():
+    from datetime import date, timedelta as T
+    d = date(2028, 2, 29)
+    ok(L.is_on(d, 2, date(2029, 2, 28)) and L.is_on(d, 2, date(2032, 2, 29)) and not L.is_on(d, 2, date(2032, 2, 28)) and not L.is_on(d, 2, date(2027, 2, 28)), "29 February")
+    ok(L.is_on(d, 1, d + T(7)) and not L.is_on(d, 1, d + T(8)) and not L.is_on(d, 1, d - T(7)) and L.is_on(d, 0, d) and not L.is_on(d, 0, d + T(7)), "weekly and once")
+
+
 async def main():
+    days()
     now, box, answer = [1.79e9], [], {"send": 200, "inbox": None}
 
     async def page(q):
@@ -57,6 +65,15 @@ async def main():
         task = asyncio.create_task(k.run(show))
         for t in ("null", "[]", "nope", '{"said":[{"n":"x","c":"y"}]}', '{"said":[{"n":-5,"c":"y"},{"n":1.5,"c":"y"},{"n":7,"c":null}]}', '{"said":5}'):
             answer["inbox"] = t; k.wake.set(); await asyncio.sleep(.05); ok(not task.done(), "still running after " + t)
+        code, tries = k.keys, []
+        n = int(now[0] * 1000); box.clear()
+        said = [{"n": n, "c": L.to64(code.down.encrypt(code._terms(n, "down")[0], b"v=1&say=heart&by=A", code._terms(n, "down")[1]))}]
+
+        async def broken(a):
+            tries.append(a)
+            if len(tries) < 3: raise OSError
+        task.cancel(); answer["inbox"] = json.dumps({"said": said, "waiting": 0}); task = asyncio.create_task(k.run(broken)); await asyncio.sleep(.6)
+        ok(len(tries) == 3 and tries[0] == tries[2], f"what Discord refuses comes again, then not any more: {len(tries)}")
         path, k.path = k.path, "/nowhere/x"; answer["inbox"] = None; k.pinged = 0; k.wake.set(); await asyncio.sleep(.1); ok(not task.done(), "and with a full memory card")
         k.path = path; task.cancel()
     await run.cleanup()

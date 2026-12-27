@@ -59,6 +59,7 @@ class Menu {
   const char* password() const { return typed_; }
   const char* words() const { return typed_; }           // for Send
   void forgetTyped();
+  void dated(const Plan::Coming& e, char* out, size_t room) const;      // "🎂 Birthday: Name"
 
  private:
   static const int LETTERS = 100;       // in a typed reply; a Wi-Fi password stops at 63
@@ -80,7 +81,6 @@ class Menu {
   void step(int minutes);
   struct Row { int days, minute, i; };  // i = place in coming_, or -1 - place in the diary
   int shown_[4] = {};                   // what the rows on the page stand for
-  void dated(const Plan::Coming& e, char* out, size_t room) const;
   void row(int y, int wide, const char* words, const char* small, bool strong = true, uint16_t back = 0);
   Page page_ = Start, from_ = Messages, home_ = OneDay;      // from_ = where Write was opened; home_ = where a reminder was opened
   Wish wish_;

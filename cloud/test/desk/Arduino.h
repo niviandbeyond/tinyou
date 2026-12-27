@@ -38,7 +38,7 @@ public:
   auto end() const { return s.end(); }
 };
 
-struct Out { template <class... A> void printf(const char* f, A... a) { fprintf(stderr, f, a...); } };
+struct Out { void println(const char* s) { fprintf(stderr, "%s\n", s); } template <class... A> void printf(const char* f, A... a) { fprintf(stderr, f, a...); } };
 inline Out Serial;
 uint32_t millis();
 void esp_fill_random(void* p, size_t n);
@@ -62,3 +62,9 @@ inline int xQueueReceive(QueueHandle_t q, void* p, int) { std::lock_guard<std::m
 #define pdMS_TO_TICKS(x) (x)
 inline void vTaskDelay(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 inline void xTaskCreatePinnedToCore(void (*f)(void*), const char*, int, void* p, int, void*, int) { std::thread(f, p).detach(); }
+inline void delay(int) {}
+inline int uxTaskGetStackHighWaterMark(void*) { return 0; }
+enum { ESP_RST_SW = 3 };
+inline int esp_reset_reason() { return 1; }
+struct Chip { void restart() { abort(); } };
+inline Chip ESP;

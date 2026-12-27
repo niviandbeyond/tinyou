@@ -10,6 +10,7 @@
 #include "mqtt_client.h"
 #include "../../../board/Tinyou/src/tinypeople/Away.h"
 #include "../../../board/Tinyou/src/tinypeople/Home.h"
+#include "../../../board/Tinyou/src/tinypeople/Diary.h"
 
 static std::mutex outLock, api;          // api = the lock the real MQTT library holds while it calls back
 static void say(const std::string& s) { std::lock_guard<std::mutex> g(outLock); std::cout << s << std::endl; }
@@ -52,6 +53,25 @@ int esp_mqtt_client_enqueue(esp_mqtt_client_handle_t m, const char*, const char*
   return id;
 }
 
+static Diary diary;
+static uint64_t ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+static uint32_t any() { static std::random_device r; return r(); }
+static int32_t today() { return ms() / 86400000; }
+// What sharing() in the sketch does, once: takes what came, then sends what is new. FINISHED lines first, then the list.
+static void days() {
+  static Diary::Row r;
+  std::string s;
+  char by[Diary::BY], text[Diary::TEXT + 1];
+  if (Away::freshCalendar()) diary.tellAll();
+  while (Away::shared(r)) if (diary.heard(r.id, r.v, r.words, today(), by, text, r.live) == Diary::Finished) { s += std::string("FINISHED ") + by + ": " + text + "; "; char* p = strchr(by, '~'); Away::said("done", text, false, p ? p + 1 : ""); }
+  diary.stamp(ms(), any);
+  static int from = -1;
+  from = diary.unsent(from, "Sam", r);
+  if (from >= 0 && !Away::share(r)) from--;
+  for (int i = 0; i < diary.count(); i++) s += std::to_string(diary.entry(i).day - today()) + "/" + std::to_string(diary.entry(i).minute) + "/" + std::to_string(diary.entry(i).repeat) + "/" + (diary.finished(i, today()) ? "done/" : "") + diary.entry(i).text + "/" + std::to_string(diary.share().tag[i].send) + "; ";
+  say("DAYS " + s);
+}
+
 int main() {
   Away::begin("Sam", "Alex");
   for (std::string l; std::getline(std::cin, l);) {
@@ -60,6 +80,11 @@ int main() {
     else if (w == "pair") say(std::string("CODE ") + Away::openPairing(a == "helper").c_str());
     else if (w == "unpair") { Away::closePairing(); say("ok"); }
     else if (w == "tell") { size_t s = a.find(' '); Away::said(a.substr(0, s).c_str(), s == std::string::npos ? "" : a.c_str() + s + 1, true); say("ok"); }
+    else if (w == "days") days();
+    else if (w == "add") { Diary::Entry e = {}; int d, m, r, n; sscanf(a.c_str(), "%d %d %d %n", &d, &m, &r, &n); e.day = today() + d; e.minute = m; e.repeat = r; strncpy(e.text, a.c_str() + n, Diary::TEXT); say(diary.set(-1, e, today()) ? "ok" : "no"); }
+    else if (w == "finish") { int i = atoi(a.c_str()); Away::said("done", diary.entry(i).text); diary.done(i, today()); say("ok"); }
+    else if (w == "erase") { diary.remove(atoi(a.c_str())); say("ok"); }
+    else if (w == "askall") { Away::askAll(); say("ok"); }
     else if (w == "mood") { Away::mood(a == "1"); say("ok"); }
     else if (w == "say") { size_t s = a.find(' '); Away::said(a.substr(0, s).c_str(), s == std::string::npos ? "" : a.c_str() + s + 1); say("ok"); }
     else if (w == "take") { Message m; int64_t t; bool h; if (Away::take(m, t, h)) say(std::string(h ? "HELPER " : "GOT ") + m.action + " " + std::to_string(t) + (m.text[0] ? std::string(" ") + m.text : "")); else say("NONE"); }

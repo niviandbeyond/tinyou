@@ -16,7 +16,7 @@ It runs on an ESP32 board with a 2.8 inch touch screen. The phone needs no app f
 |---|---|
 | **Figure** | Walks in, waves, hugs, kisses, sulks, giggles when you stroke the screen, works in office hours and sleeps at night |
 | **Messages** | Ready-made ones that the figure acts out, and typed ones, both ways, in English letters with about 90 emoji. The newest 40 stay on the board |
-| **Calendar** | Tap a day to add a reminder: once, every week or every year. Important dates come from the phone |
+| **Calendar** | Shared by the board and the phones. Add a reminder on either side: once, every week or every year. When one of you finishes it, the other is told and it is ticked everywhere. AWS keeps it locked and cannot read it |
 | **Festivals and holidays** | The figure celebrates festivals and stays home on public holidays. Days follow rules (the first Monday in September, two days before Easter) or a list, and can be moved or left out on the phone |
 | **On the board** | Menu for messages, calendar, reminders, Wi-Fi and phones |
 | **From anywhere** | Through your own AWS account, locked from end to end |
@@ -24,7 +24,7 @@ It runs on an ESP32 board with a 2.8 inch touch screen. The phone needs no app f
 
 **[Step by step guide](docs/guide.md)**: from an empty board to messages from anywhere, Discord, and updates through GitHub.
 
-Planned: one calendar for the phone and the board, and a Raspberry Pi that keeps locked copies of older messages and photos.
+Planned: a Raspberry Pi that keeps locked copies of older messages and photos.
 
 ## What you need
 

@@ -214,7 +214,10 @@ static void followDay(uint32_t now) {
   brain.setDay(plan.dayAt(local), now);
   if (local / 86400 != tickedDay) { showFestivals(local); tickedDay = local / 86400; if (store.getUInt("tickday", 0) == tickedDay) ticked = store.getUShort("ticks", 0); else tick(0); }
   if (minute != lastMinute) {
-    if (minute == lastMinute + 1) diary.minute(local);
+    if (minute == lastMinute + 1) {
+      diary.minute(local);
+      for (int i = 0; i < diary.count(); i++) if (diary.rang(i)) Away::said("due", diary.entry(i).text);       // the phones ring too
+    }
     const char* due = minute == lastMinute + 1 ? plan.dueAt(local, ticked) : nullptr;     // not after the clock was set
     if (due) { strlcpy(waiting, due, sizeof waiting); waitingAt = now; }
     lastMinute = minute;
@@ -260,7 +263,7 @@ static bool discord = false;                           // the newest message cam
 static void say(const TalkReply& r, uint32_t now, bool answer) {
   Phones::said(r.id, clockNow);
   Away::said(r.id, "", discord && answer);               // something said out of the blue is for the phone alone
-  discord = false;
+  if (answer) discord = false;
   note(r.id, true, clockNow);
   brain.setLow(false, now);
   brain.react(r.does, now);
@@ -334,7 +337,7 @@ static bool receive(uint32_t now) {                    // an unknown action does
 static void write(const char* words, uint32_t now, bool answer) {
   Phones::said("text", clockNow, words);
   Away::said("text", words, discord && answer);                    // Discord learns only that there is a typed answer
-  discord = false;
+  if (answer) discord = false;
   note("text", true, clockNow, words);
   brain.answered(now);
   brain.setLow(false, now);
@@ -347,7 +350,77 @@ static void tell() {
   Phones::publish({ brain.asleep(), brain.knocking(), brain.taps(), brain.answers(), brain.missed(), brain.working() });
 }
 
-static void keepDiary() { store.putBytes("diary", diary.data(), diary.size()); if (!diary.size()) store.remove("diary"); }
+static void keepDiary() {
+  size_t n = sizeof(Diary::Share) + diary.size();            // in one piece: a power cut must not pair a list with older names
+  std::unique_ptr<uint8_t[]> b(new (std::nothrow) uint8_t[n]);
+  if (b) {
+    memcpy(b.get(), &diary.share(), sizeof(Diary::Share));
+    memcpy(b.get() + sizeof(Diary::Share), diary.data(), diary.size());
+  }
+  if (!b || store.putBytes("plans", b.get(), n) != n) return (void)Serial.println("The reminders could not be saved");
+  if (store.isKey("diary")) store.remove("diary");           // how they were kept before
+}
+
+// Festivals and dates of the year ahead, for the phones. The board knows the rules, so it sends the days: one entry each, when they change.
+static const int SHOW = 10;
+static uint32_t told[SHOW] = {};                          // what the calendar has of them
+static bool upcoming(Diary::Row& r) {
+  static int at = 0;
+  static Plan::Coming list[SHOW];
+  if (at == 0) memset(list, 0, sizeof list);
+  static int n = 0;
+  if (at == 0) n = plan.coming(clockNow, list, SHOW);
+  int i = at;
+  at = (at + 1) % SHOW;
+  char t[120] = "";
+  if (i < n) menu->dated(list[i], t, sizeof t);
+  r = {};
+  int k = i < n ? snprintf(r.words, sizeof r.words, "v=1&d=%d&o=%d&t=", (int)(clockNow / 86400) + list[i].days, (list[i].festival && list[i].festival->off) || list[i].extra) : 0;
+  if (i >= n || !writeWords(t, r.words + k, sizeof r.words - k)) strcpy(r.words, "v=1&x=1");
+  uint32_t sum = 2166136261u;
+  for (const char* c = r.words; *c; c++) sum = (sum ^ (uint8_t)*c) * 16777619u;
+  if (sum == told[i]) return false;
+  snprintf(r.id, sizeof r.id, "coming%c%c", 'a', 'a' + i);
+  r.v = (uint64_t)time(nullptr) * 1000;
+  if (!Away::share(r)) { at = i; return false; }
+  told[i] = sum;
+  return true;
+}
+
+// Reminders go to the phones and come from them. The calendar in AWS is the one that counts; this board keeps the nearest ones.
+static void sharing(uint32_t now) {
+  static uint32_t at = 0, sentAt = 0;
+  static int32_t askedDay = 0;
+  static int from = -1;
+  static Diary::Row r;
+  if (now - at < 400 || !clockNow || time(nullptr) < 1780000000 || (view == View::Pages && menu->busy())) return;      // not while a reminder is being written here
+  at = now;
+  if (Away::freshCalendar()) { diary.tellAll(); memset(told, 0, sizeof told); }
+  if (diary.stamp((uint64_t)time(nullptr) * 1000, esp_random)) { keepDiary(); sentAt = now - 20000; from = -1; }      // also without a line: the time of the change decides who wins
+  if (Away::state() != Away::On) return;
+  if (askedDay != clockNow / 86400) { if (askedDay) { Away::askAll(); memset(told, 0, sizeof told); } askedDay = clockNow / 86400; }
+  bool changed = false;
+  char by[Diary::BY], text[Diary::TEXT + 1];
+  while (Away::shared(r)) {
+    Diary::Heard h = diary.heard(r.id, r.v, r.words, clockNow / 86400, by, text, r.live);
+    changed |= h != Diary::Nothing;
+    if (h != Diary::Finished) continue;
+    char* phone = strchr(by, '~');
+    if (phone) *phone++ = 0;
+    char s[Log::TEXT + 1];
+    snprintf(s, sizeof s, "\xE2\x9C\x85 %s finished: %s", *by ? by : TALK_HER, text);
+    Away::said("done", s, false, phone ? phone : "");
+    if (brain.act("text", now) == Brain::Ok) notes++;
+    note("text", false, clockNow, s);
+  }
+  if (changed && view == View::Pages) { if (menu->page() == Menu::Due) go(View::People, now); else { menu->changed(); menu->draw(screen); screen.flush(); } }      // drawn at once: a tap must never meet an old list
+  if (changed) keepDiary();
+  if (now - sentAt < (from == -1 ? 20000 : 700) && !changed) return;
+  sentAt = now;
+  int i = diary.unsent(max(from, -1), TALK_HIM, r);
+  if (i >= 0) { if (Away::share(r)) from = i; }
+  else from = upcoming(r) ? -2 : -1;
+}
 
 // What she does for a reminder: the clip with the same picture, else a wave.
 static const char* greeting(const char* words) {
@@ -407,7 +480,14 @@ static void pages(uint32_t now) {
       break;
     }
     case Menu::Drop: diary.remove(w.number); keepDiary(); menu->changed(); break;
-    case Menu::Done: diary.done(w.number, clockNow / 86400); keepDiary(); return go(View::People, now);
+    case Menu::Done: {
+      char s[Log::TEXT + 1];
+      snprintf(s, sizeof s, "\xE2\x9C\x85 " TALK_HIM " finished: %s", diary.entry(w.number).text);
+      Away::said("done", s);
+      diary.done(w.number, clockNow / 86400);
+      keepDiary();
+      return go(View::People, now);
+    }
     case Menu::Later: diary.later(w.number, clockNow, 10); return go(View::People, now);
     case Menu::Tick: tick(ticked ^ 1 << w.number); f.done = ticked; menu->changed(); break;
     case Menu::Join: Home::join(menu->network(), menu->password()); menu->open(now, Menu::Wifi); viewAt = now; break;
@@ -485,18 +565,22 @@ void setup() {
   for (int p : BOARD.keepHigh) if (p >= 0) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }
   store.begin("people", false);
   menu = new Menu(CHARACTER, FONTS, LISTS, plan, history, diary);
-  static uint8_t pages[sizeof(Diary::Entry) * Diary::KEEP];
-  size_t written = store.getBytesLength("diary");
-  if (written && written <= sizeof pages) { store.getBytes("diary", pages, written); diary.load(pages, written); }
-  static uint8_t kept[sizeof(Log::Entry) * Log::KEEP];
-  size_t size = store.getBytesLength("history");
-  if (size && size <= sizeof kept) {
-    store.getBytes("history", kept, size);
-    char* typed = store.getBytesLength("typed") == Log::TYPED ? (char*)malloc(Log::TYPED) : nullptr;
-    if (typed) store.getBytes("typed", typed, Log::TYPED);
-    history.load(kept, size, typed);
-    free(typed);
-  }
+  auto kept = [](const char* name, size_t most, size_t exact, auto use) {      // memory only while it is read
+    size_t n = store.getBytesLength(name);
+    if (!n || n > most || (exact && n != exact)) return;
+    void* b = malloc(n);
+    if (b) { store.getBytes(name, b, n); use(b, n); }
+    free(b);
+  };
+  if (store.isKey("plans")) kept("plans", sizeof(Diary::Share) + sizeof(Diary::Entry) * Diary::KEEP, 0, [](void* b, size_t n) {
+    const size_t S = sizeof(Diary::Share);
+    if (n >= S && diary.load((uint8_t*)b + S, n - S)) diary.loadShare(b, S);
+  });
+  else kept("diary", sizeof(Diary::Entry) * Diary::KEEP, 0, [](void* b, size_t n) { diary.load(b, n); });
+  kept("history", sizeof(Log::Entry) * Log::KEEP, 0, [&](void* b, size_t n) {
+    history.load(b, n);                                                        // fails when there are typed words, which come next
+    kept("typed", Log::TYPED, Log::TYPED, [&](void* t, size_t) { history.load(b, n, t); });
+  });
   int look = store.getInt("look", -1);
   screen.begin(look);
   touch.begin();
@@ -593,6 +677,8 @@ void loop() {
   }
   bootButton(now);
   if (view == View::People) people(now); else if (view == View::Pages) pages(now); else cards(now);
+  sharing(now);
+  if (Away::stuck() && view == View::People && brain.resting() && diary.waiting() < 0 && !brain.missed() && !newsAt) { Serial.println("[aws] starting again, for tidy memory"); delay(100); ESP.restart(); }
   backlight(now);
   keepLater(now);
 }

@@ -5,7 +5,7 @@ struct Preferences {                      // kept while the program runs; desk.c
   void begin(const char*, bool) {}
   void clear() { m.clear(); }
   void remove(const char* k) { m.erase(k); }
-  void putString(const char* k, const String& v) { m[k] = v.c_str(); }
+  size_t putString(const char* k, const String& v) { m[k] = v.c_str();  return 1; }
   String getString(const char* k, const char* d) { return m.count(k) ? String(m[k]) : String(d); }
   void putBytes(const char* k, const void* p, size_t n) { if (n) m[k] = std::string((const char*)p, n); }
   size_t getBytesLength(const char* k) { return m.count(k) ? m[k].size() : 0; }

@@ -14,5 +14,6 @@ struct Message {
   char text[TEXT + 1] = "";             // typed words, only with the action "text"
 };
 bool readMessage(const char* text, Message& out);                     // false = not a valid message
+bool readField(const char* text, const char* name, char* out, size_t room);      // the words after name=, as they were before writeWords. false = none, or not valid
 size_t writeWords(const char* words, char* out, size_t room);         // words as they stand after t=; 0 = nothing, or did not fit
 size_t writeMessage(const Message& m, char* out, size_t room);        // 0 = did not fit

@@ -10,7 +10,8 @@ self.addEventListener('push', e => e.waitUntil((async () => {
       const got = await receive(me, m), now = await getMe();
       const w = got && WORDS.say[got.say]; tag = 'd' + m.n;
       if (now.him) title = now.him;
-      if (w) body = got.t || w[0] + ' ' + w[1];
+      if (got && NEWS[got.say]) { title = 'Tinyou'; body = got.say === 'due' ? '⏰ ' + got.t : got.t; }
+      else if (w) body = got.t || w[0] + ' ' + w[1];
       else if (got && got.say === 'hello') body = 'You two are connected';
     }
   } catch { }

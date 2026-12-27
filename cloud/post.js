@@ -9,7 +9,7 @@ const { SSMClient, GetParameterCommand } = require('@aws-sdk/client-ssm');
 
 const { TABLE, POLICY, PUSH_KEY, PAGE } = process.env;
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({})), ssm = new SSMClient({}), iot = new IoTClient({});
-const DOWN = 'tinyou/desk/down', KEEP_DAYS = 14, FULL = 60;
+const DOWN = 'tinyou/desk/down', KEEP_DAYS = 14, FULL = 60, ENTRIES = 90, PAGE_OF = 2, OLD_DAYS = 30;
 
 const sha = s => crypto.createHash('sha256').update(s).digest('base64url');
 const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -59,18 +59,37 @@ async function push(phone, m) {
   else if (r.status >= 300) console.warn('push answered', r.status);
 }
 
+// ---- the calendar: entries that everybody who was added may read. Here they are locked too. The highest version wins ----
+const okEntry = e => e && okId(e.id) && okN(e.v) && okText(e.c) && e.v < Date.now() + 86400000;       // a clock that is far ahead would win for ever
+const calendar = async () => (await list('cal')).filter(i => !i.ttl || i.ttl > Date.now() / 1000);
+async function keepEntry({ id, v, c, old }, board) {                                         // gives what is there now, and whether it is this one
+  const item = { pk: 'cal', sk: id, v, s: Date.now(), c, ...(old && { ttl: Math.floor(Date.now() / 1000) + OLD_DAYS * 86400 }) };
+  if (!board && !old && !await get('cal', id) && (await calendar()).filter(i => !i.ttl && !i.sk.startsWith('coming')).length >= ENTRIES) return [null, false];      // taking something off always works
+  try { await db.send(new PutCommand({ TableName: TABLE, Item: item, ConditionExpression: 'attribute_not_exists(v) OR v < :v', ExpressionAttributeValues: { ':v': v } })); return [item, true]; }
+  catch (x) { if (x.name !== 'ConditionalCheckFailedException') throw x; return [await get('cal', id), false]; }
+}
+const entry = i => ({ t: 'cal', id: i.sk, v: i.v, s: 0, c: i.c });             // as it happens. s = how far the board has read, so only the answers to cal? move it
+
 // ---- what the board says ----
 async function fromBoard(e) {
   if (e.t === 'hi' && okN(e.at) && e.phones && typeof e.phones === 'object') {       // it has just connected, or its list of phones changed
     try {
       await db.send(new UpdateCommand({ TableName: TABLE, Key: { pk: 'meta', sk: 'board' }, UpdateExpression: 'SET #a = :a', ConditionExpression: 'attribute_not_exists(#a) OR #a < :a', ExpressionAttributeNames: { '#a': 'at' }, ExpressionAttributeValues: { ':a': e.at } }));
     } catch (x) { if (x.name === 'ConditionalCheckFailedException') return; throw x; }   // an older list that came late
-    const now = await list('phone'), want = Object.entries(e.phones).filter(([id, a]) => okId(id) && /^[\w-]{43}$/.test(a)).slice(0, 8);
+    const now = await list('phone'), want = Object.entries(e.phones).filter(([id, a]) => okId(id) && /^[\w-]{43}$/.test(a)).slice(0, 9);                       // eight, and one whose code is on the screen
+    for (const l of await list('left')) { const i = want.findIndex(([id]) => id === l.sk); if (i >= 0) { want.splice(i, 1); await toBoard({ t: 'gone', id: l.sk }); } }      // it removed itself while the board was away
     for (const p of now) if (!want.some(([id]) => id === p.sk)) { await drop('phone', p.sk); for (const m of await list('down#' + p.sk)) await drop(m.pk, m.sk); }
     for (const [id, auth] of want) { const had = now.find(p => p.sk === id); if (had?.auth !== auth) await put({ pk: 'phone', sk: id, auth }); }
     for (const m of live(await list('up'))) if (want.some(([id]) => id === m.id)) await toBoard({ t: 'msg', id: m.id, n: m.n, c: m.c }); else await drop('up', m.sk);
   } else if (e.t === 'ok' && okId(e.id) && okN(e.n)) {
     await drop('up', order(e.n) + '#' + e.id);
+  } else if (e.t === 'cal' && okEntry(e)) {
+    const [now] = await keepEntry(e, true);
+    await toBoard(entry(now));                                                // also when somebody else was later: then the board gets theirs
+  } else if (e.t === 'cal?' && Number.isSafeInteger(e.at)) {
+    const all = (await calendar()).filter(i => i.s > e.at).sort((a, b) => a.s - b.s);
+    let n = Math.min(PAGE_OF, all.length); while (n < all.length && all[n].s === all[n - 1].s) n++;      // the board asks on from the last moment it has seen
+    for (let i = 0; i < n; i++) await toBoard({ ...entry(all[i]), s: all[i].s, ...(i === n - 1 && n < all.length && { m: 1 }) });
   } else if (e.t === 'say' && okId(e.id) && okN(e.n) && okText(e.c)) {
     const phone = await get('phone', e.id);
     if (!phone) return;
@@ -87,11 +106,23 @@ async function join({ code, csr }) {
   const made = await iot.send(new CreateCertificateFromCsrCommand({ certificateSigningRequest: csr, setAsActive: true }));
   try { await db.send(new UpdateCommand({ TableName: TABLE, Key: { pk: 'meta', sk: 'code' }, UpdateExpression: 'SET used = :y', ConditionExpression: 'attribute_not_exists(used) AND #h = :h', ExpressionAttributeNames: { '#h': 'hash' }, ExpressionAttributeValues: { ':y': true, ':h': c.hash } })); }
   catch (x) { await remove(made.certificateArn); if (x.name === 'ConditionalCheckFailedException') return [403]; throw x; }
-  const before = (await iot.send(new ListTargetsForPolicyCommand({ policyName: POLICY }))).targets || [];
-  await iot.send(new AttachPolicyCommand({ policyName: POLICY, target: made.certificateArn }));
-  for (const old of before) await remove(old);                                        // one board at a time
-  await drop('meta', 'board');
-  return [200, { cert: made.certificatePem, host: await host(), page: PAGE }];
+  const answer = { cert: made.certificatePem, page: PAGE };
+  let before;
+  try {
+    answer.host = await host();
+    before = (await iot.send(new ListTargetsForPolicyCommand({ policyName: POLICY }))).targets || [];
+    await iot.send(new AttachPolicyCommand({ policyName: POLICY, target: made.certificateArn }));
+  } catch (x) {                                                                        // the code can be used again
+    await db.send(new UpdateCommand({ TableName: TABLE, Key: { pk: 'meta', sk: 'code' }, UpdateExpression: 'REMOVE #u', ExpressionAttributeNames: { '#u': 'used' } }));
+    await remove(made.certificateArn);
+    throw x;
+  }
+  try {                                                                                // the new board is in, whatever goes wrong with the old one's things
+    for (const i of await list('cal')) await drop('cal', i.sk);                        // locked with the old board's key, so nobody can read it any more
+    await drop('meta', 'board');
+    for (const old of before) await remove(old);                                      // one board at a time
+  } catch (x) { console.error('tidying after a new board', x.name); }
+  return [200, answer];
 }
 async function remove(arn) {
   const certificateId = arn.split('/').pop();
@@ -120,7 +151,14 @@ const ASK = {
     await db.send(new UpdateCommand({ TableName: TABLE, Key: { pk: 'phone', sk: phone.sk }, UpdateExpression: 'SET #s = :s', ConditionExpression: 'attribute_exists(pk)', ExpressionAttributeNames: { '#s': 'sub' }, ExpressionAttributeValues: { ':s': { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth } } }));
     return [200, {}];
   },
+  async cal(phone, { put: puts = [] }) {                                               // the whole calendar; first what this phone changed
+    if (!Array.isArray(puts) || puts.length > 5 || !puts.every(okEntry)) return [400];
+    let full;
+    for (const e of puts) { const [now, mine] = await keepEntry(e); if (!now) full = true; if (mine) await toBoard(entry(now)); }
+    return [200, { full, cal: (await calendar()).map(i => ({ id: i.sk, v: i.v, c: i.c })) }];
+  },
   async leave(phone) {                                                                 // this phone removes itself
+    await put({ pk: 'left', sk: phone.sk, ttl: Math.floor(Date.now() / 1000) + 365 * 86400 });
     await drop('phone', phone.sk);
     await toBoard({ t: 'gone', id: phone.sk });
     return [200, {}];

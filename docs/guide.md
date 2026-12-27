@@ -27,7 +27,7 @@ The BOOT button also works when touch does not:
 | A short press | The figure says "I love you" |
 | 1 second | Add a phone |
 | 4 seconds | Color and touch setup |
-| 10 seconds | Forget every phone |
+| 10 seconds | Forget everything: phones, Wi-Fi and AWS. After that the board needs a new board code |
 
 ## 2. Home Wi-Fi
 
@@ -42,7 +42,7 @@ Do these two first, because an AWS account can cost money:
 
 Then follow [Send from anywhere](../README.md#send-from-anywhere), steps 1 to 4. The board says **Works from anywhere** on its **Phones** page when it is done.
 
-The board code works once. For a new one, raise `BoardCodeNumber` by one and update the stack.
+The board code works once. For a new one, raise `BoardCodeNumber` by one and update the stack. With [updates through GitHub](#6-updates-through-github), change the number in `tinyou-deploy.yaml` and push, not in the AWS console.
 
 ## 4. The phone
 
@@ -93,11 +93,14 @@ Already have a bot made with discord.py? Add `Tinyou` from `tinyou_discord.py` t
 | `/tinyou buttons` | A button for everything you can send |
 | `/tinyou send` | Hearts, hugs, "Time for lunch", "Drink some water" and the other ready-made lines |
 | `/tinyou note` | A short note of up to 160 letters |
+| `/tinyou calendar` | The shared reminders and festivals of the next two weeks |
 | `/tinyou status` | Is the board online, awake, and does something wait for it? |
-| `/tinyou setup` | The owner makes the channel |
+| `/tinyou setup` | The owner makes the channel. A channel called tinyou is used when it is there already and only the two of you can see it |
 | `/tinyou unlink` | The owner ends the link, on both sides |
 
 What is tapped on the board as an answer appears in the channel, with buttons to answer again. An answer can take up to a minute. The board cannot tell the two of you apart in Discord: whatever comes from there plays as a message from the figure.
+
+The channel also hears when a shared reminder is due and when one of you has finished it. Every command works only in that channel; only `/tinyou setup` works elsewhere too.
 
 **What Discord never gets:** messages between the phone and the board, and the words of a typed answer. The channel only says that there is one on the phone.
 

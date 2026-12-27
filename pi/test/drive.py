@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import tinyou_discord  # noqa: E402
 import tinyou_link  # noqa: E402
 
-tinyou_link.SOON, tinyou_link.QUIET = .1, .5
+tinyou_link.SOON, tinyou_link.QUIET, tinyou_link.GRACE = .1, .5, .4
 say = lambda what, **more: print(json.dumps({"what": what, **more}, ensure_ascii=False), flush=True)  # noqa: E731
 labels = lambda view: [c.item.custom_id.split(":")[1] for c in view.children] if view else []  # noqa: E731
 OWNER, PARTNER, STRANGER = 1, 2, 3
@@ -21,7 +21,7 @@ OWNER, PARTNER, STRANGER = 1, 2, 3
 
 class Room:
     def __init__(self, id): self.id = id
-    async def send(self, text, view=None): say("posted", room=self.id, text=text, buttons=labels(view))
+    async def send(self, text, view=None, nonce=None): say("posted", room=self.id, text=text, buttons=labels(view))
 
 
 class Who:

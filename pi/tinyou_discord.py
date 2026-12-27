@@ -7,6 +7,7 @@ It adds one group of commands, /tinyou, to a discord.py bot that you already hav
 
 Only the owner and the one person they named may use it, and only in that channel. Discord can read what is in the channel,
 so private messages belong on the phone page. A typed answer from the screen is announced here, never shown.
+Reminders are the exception: /tinyou calendar shows them, and the channel hears when one is due or finished.
 """
 import asyncio
 import json
@@ -15,6 +16,7 @@ import re
 import time
 import unicodedata
 from collections import deque
+from datetime import datetime, timedelta
 
 import discord
 from discord import app_commands
@@ -34,6 +36,27 @@ def tidy(s):
         s = re.sub(f"[{a}]", b, s)
     s = re.sub(r"[\ufe0e\ufe0f\u200b-\u200f\u2060-\u206f\U0001f3fb-\U0001f3ff]", "", s)
     return " ".join("".join(" " if unicodedata.category(c) == "Cc" else c for c in s).split())
+
+
+def plain(s):
+    return discord.utils.escape_mentions(discord.utils.escape_markdown(s))
+
+
+def calendar_text(plans, today, most=1900):
+    out, day = [], None
+    for p in plans:
+        lines = []
+        if p.day != day:
+            day = p.day
+            name = {today: "Today", today + timedelta(1): "Tomorrow"}.get(day, f"{day:%A} {day.day} {day:%B}")
+            lines.append(f"\n**{name}**" + (" (not finished)" if day < today else ""))
+        when = "" if p.minute is None else f"{(p.minute // 60 + 11) % 12 + 1}:{p.minute % 60:02} {'am' if p.minute < 720 else 'pm'}  "
+        lines.append(f"{'✅' if p.done else '▫️'} {when}{plain(p.text)}" + ["", ", every week", ", every year"][p.repeat if p.repeat in (1, 2) else 0] + (f", finished by {plain(p.by)}" if p.done and p.by else ""))
+        if sum(map(len, out + lines)) + len(out) > most:
+            out.append("... and more, on the phone.")
+            break
+        out += lines
+    return "\n".join(out).strip() or "Nothing is planned for the next two weeks."
 
 
 class ActButton(discord.ui.DynamicItem[discord.ui.Button], template=r"tinyou:(?P<act>[a-z0-9-]{1,15})"):
@@ -86,18 +109,21 @@ class Tinyou:
     async def show(self, a):
         if not self.room["channel"]:
             return
-        to = self.bot.get_partial_messageable(self.room["channel"])
+        to, once = self.bot.get_partial_messageable(self.room["channel"]), {"nonce": str(a.n)}      # Discord shows a message with the same number only once
         if a.id == "gone":
             await to.send("The desk screen removed this link. To link it again, run the link command on the Pi.")
+            return
+        if a.id in ("due", "done"):
+            await to.send(f"⏰ **Reminder:** {plain(a.text)}" if a.id == "due" else plain(a.text), **once)
             return
         known = self.link.words["say"].get(a.id)
         if not known:
             return
         who = f"**{discord.utils.escape_markdown(a.by) or 'The desk'}:** "
         if a.id == "text":
-            await to.send(who + "typed an answer. It is private, so it is only on the phone, in Tinyou.")
+            await to.send(who + "typed an answer. It is private, so it is only on the phone, in Tinyou.", **once)
         else:
-            await to.send(f"{who}{known[0]} {known[1]}", view=self._view(known[2]))
+            await to.send(f"{who}{known[0]} {known[1]}", view=self._view(known[2]), **once)
 
     # ---- what goes there ----
     async def _may(self, it):
@@ -129,7 +155,7 @@ class Tinyou:
             await it.followup.send("⚠️ " + WHY[how])
             return
         emoji, label = self.link.words["all"].get(act, ("💌", act))
-        late = "\nThe screen is offline. It gets this when it is back." if self.link.waiting > 1 or (self.link.data["seen"] and not self.link.lately) else ""
+        late = "\nThe screen is offline. It gets this when it is back." if (self.link.stuck or self.link.data["seen"]) and not self.link.online else ""
         await it.followup.send(f"{emoji} {discord.utils.escape_markdown(text) if text else label}{late}")
 
     async def press(self, it, act):
@@ -159,7 +185,7 @@ class Tinyou:
 
         @send.autocomplete("what")
         async def choose(it: discord.Interaction, typed: str):
-            known = (self.link.words or {}).get("actions", {}) if self.link else {}
+            known = (self.link.words or {}).get("actions", {}) if self.link and it.channel_id == self.room["channel"] else {}
             return [app_commands.Choice(name=f"{e} {l}"[:100], value=a) for a, (e, l) in known.items() if typed.lower() in l.lower()][:25]
 
         @group.command(name="note", description="Send a short note. Discord can read it, so keep private words for the phone page")
@@ -182,6 +208,15 @@ class Tinyou:
                 return
             await it.response.send_message("Tap to send:", view=self._view(self.link.words["actions"]))
 
+        @group.command(name="calendar", description="Show the shared reminders and festivals of the next two weeks")
+        async def calendar(it: discord.Interaction):
+            if not await self._may(it):
+                return
+            await it.response.defer(thinking=True)
+            today = datetime.now().date()
+            plans = await self.link.plans(today)
+            await it.followup.send("I cannot read the calendar right now. The desk screen has to be online once after a restart. Please try again in a minute." if plans is None else calendar_text(plans, today))
+
         @group.command(name="status", description="Is the desk screen online?")
         async def status(it: discord.Interaction):
             if not await self._may(it):
@@ -203,6 +238,8 @@ class Tinyou:
         async def unlink(it: discord.Interaction):
             if it.user.id not in self.owners():
                 await it.response.send_message("Only the bot's owner can do that.", ephemeral=True)
+            elif self.room["channel"] and it.channel_id != self.room["channel"]:
+                await it.response.send_message(f"Use this in <#{self.room['channel']}>.", ephemeral=True)
             elif not self.link or not self.link.linked:
                 await it.response.send_message("No desk screen is linked.", ephemeral=True)
             else:
@@ -221,24 +258,39 @@ class Tinyou:
             return await tell("That is a bot. Pick a person.")
         if not it.guild_id or not it.app_permissions.manage_channels:
             return await tell("I may not make channels yet. Open this link once, choose this server, and try again:\n"
-                              f"https://discord.com/oauth2/authorize?client_id={self.bot.application_id}&scope=bot%20applications.commands&permissions=19472")
+                              f"https://discord.com/oauth2/authorize?client_id={self.bot.application_id}&scope=bot%20applications.commands&permissions=2147503120")
         await it.response.defer(ephemeral=True, thinking=True)
         try:
             guild = await self.bot.fetch_guild(it.guild_id)
-            if self.room["channel"] in {c.id for c in await guild.fetch_channels()}:
+            rooms = await guild.fetch_channels()
+            if self.room["channel"] in {c.id for c in rooms}:
                 return await tell(f"There is one already: <#{self.room['channel']}>. To start over, delete that channel and type this again.")
             me, see = await guild.fetch_member(self.bot.user.id), discord.PermissionOverwrite(view_channel=True, send_messages=True, use_application_commands=True)
             who = {it.user.id} | ({person.id} if person else set())
-            room = await guild.create_text_channel(NAME, topic="Hearts and short notes for the desk screen", reason="Tinyou", overwrites={
-                guild.default_role: discord.PermissionOverwrite(view_channel=False), me: discord.PermissionOverwrite(view_channel=True, send_messages=True, embed_links=True),
+            mine = discord.PermissionOverwrite(view_channel=True, send_messages=True, embed_links=True)
+            room = next((c for c in rooms if c.name == NAME and isinstance(c, discord.TextChannel)), None)
+            if room:                                                   # one with this name is used, if only the two of you can see it
+                everyone = room.overwrites_for(guild.default_role).view_channel is False
+                others = [o for o, p in room.overwrites.items() if p.view_channel and o.id not in who | {me.id}]
+                if not everyone or others:
+                    return await tell(f"There is already a <#{room.id}>, but other people can see it. Rename it, delete it or make it private for the two of you, and type this again.")
+                for i in who - {o.id for o, p in room.overwrites.items() if p.view_channel}:
+                    await room.set_permissions(discord.Object(i, type=discord.Member), overwrite=see)
+                await room.set_permissions(me, overwrite=mine)
+            else:
+                room = await guild.create_text_channel(NAME, topic="Hearts and short notes for the desk screen", reason="Tinyou", overwrites={
+                guild.default_role: discord.PermissionOverwrite(view_channel=False), me: mine,
                 **{discord.Object(i, type=discord.Member): see for i in who}})
         except discord.HTTPException as err:
             print(f"tinyou channel: {err.status} {err.code}", flush=True)
             return await tell("Discord did not let me make the channel. Is my role allowed to manage channels?")
         self.room = {"channel": room.id, "person": person.id if person else 0}
-        with open(self.room_file + ".new", "w") as f:
-            json.dump(self.room, f)
-        os.replace(self.room_file + ".new", self.room_file)
+        try:
+            with open(self.room_file + ".new", "w") as f:
+                json.dump(self.room, f)
+            os.replace(self.room_file + ".new", self.room_file)
+        except OSError:
+            await tell("The Pi could not write this down, so it forgets the channel at the next restart. Is its memory card full?")
         hello = "What you send here plays on the desk screen, and what is tapped there as an answer comes back here.\nTyped answers stay on the phone. Server administrators and Discord itself can read this channel, so keep private words for the phone page."
         await self.bot.get_partial_messageable(room.id).send(hello, **({"view": self._view(self.link.words["actions"])} if self.link.words else {}))
         await tell(f"Done: <#{room.id}>. It is hidden from everyone except " + ("the two of you" if person else "you") + " and server administrators.")
