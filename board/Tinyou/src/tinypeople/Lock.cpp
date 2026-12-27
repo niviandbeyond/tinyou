@@ -131,6 +131,7 @@ bool Lock::openInPlace(const uint8_t key[32], const char* id, uint64_t v, char* 
   size_t n = strlen(s);
   char with[56];
   for (size_t i = 0; i < n; i++) if (s[i] == '-') s[i] = '+'; else if (s[i] == '_') s[i] = '/';
+  if (n % 4 == 1) return false;
   while (n % 4) s[n++] = '=';
   uint8_t* b = (uint8_t*)s;
   if (mbedtls_base64_decode(b, n, &len, b, n) || len < 29) return false;               // each three bytes are written after their four letters were read

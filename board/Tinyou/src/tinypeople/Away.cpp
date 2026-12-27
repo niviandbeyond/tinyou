@@ -96,7 +96,7 @@ bool clockSet() { return time(nullptr) > 1780000000; }
 
 Lock::Phone* find(const char* id);
 int helperAt() { for (int i = 0; i < phoneCount; i++) if (phones[i].helper) return i; return -1; }
-void noSong() { songOf = {}; store.remove("song"); static const Away::Song none = {}; xQueueOverwrite(songs, &none); }
+void noSong() { songOf = {}; coverOf[0] = 0; store.remove("song"); static const Away::Song none = {}; xQueueOverwrite(songs, &none); }
 void keepPhones() { count_ = phoneCount; helper_ = helperAt(); store.putBytes("phones", phones, phoneCount * sizeof(Lock::Phone)); if (!phoneCount) store.remove("phones"); if (songOf.id[0] && !find(songOf.id)) noSong(); }
 void keepReplies() { store.putBytes("replies", reply, replies * sizeof(Reply)); if (!replies) store.remove("replies"); }
 
@@ -199,7 +199,7 @@ void song(const char* json, char* c, size_t room, char* words, size_t most) {
   songSeen = at;
   s = {};
   int left = readField(words, "left", n, sizeof n) ? atoi(n) : 0;
-  if (readField(words, "t", s.title, sizeof s.title)) { readField(words, "by", s.by, sizeof s.by); readField(words, "u", s.link, sizeof s.link); s.cover = coverOf[0] && readField(words, "a", n, sizeof n) && !strcmp(n, coverOf); songWait = min(max(left + 2, 5), 30) * 1000; }
+  if (readField(words, "t", s.title, sizeof s.title)) { readField(words, "by", s.by, sizeof s.by); readField(words, "u", s.link, sizeof s.link); readField(words, "a", s.cover, sizeof s.cover); songWait = min(max(left + 2, 5), 30) * 1000; }
   else { s = {}; songWait = 20000; }
   if (s.title[0] || !readField(words, "w", n, sizeof n)) strcpy(n, s.title[0] ? "one plays" : "quiet");
   Serial.printf("[song] %s\n", n);                                                  // never which
@@ -225,7 +225,7 @@ void cover(char* json) {
 }
 
 void arrived(char* json) {
-  char t[8], id[12], num[24];
+  char t[8] = "", id[12], num[24];
   static char c[Lock::LOCKED + 1], words[Lock::LOCKED];                               // only the MQTT task comes here, and its stack is small
   if (field(json, "t", t, sizeof t) && !strcmp(t, "cal")) return entry(json, c, sizeof c);
   if (!strcmp(t, "art")) return cover(json);
@@ -621,7 +621,7 @@ bool Away::share(const Diary::Row& r) { return state_ == On && xQueueSend(calOut
 bool Away::shared(Diary::Row& r) { return xQueueReceive(calIn, &r, 0) == pdTRUE; }
 bool Away::freshCalendar() { return calNew.exchange(false); }
 void Away::askAll() { Guard g; calSince = 0; calAsk = true; }
-bool Away::cover(uint8_t to[COVER]) { Guard g; memcpy(to, coverNow, COVER); return coverOf[0]; }
+bool Away::cover(uint8_t to[COVER], const char* name) { Guard g; bool here = *name && !strcmp(name, coverOf); if (here) memcpy(to, coverNow, COVER); return here; }
 bool Away::song(Song& s) { return xQueueReceive(songs, &s, 0) == pdTRUE; }
 void Away::mood(bool awake) { awake_ = awake; }
 

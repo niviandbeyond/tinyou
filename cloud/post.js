@@ -82,7 +82,7 @@ const web = (u, o) => fetch(u, { redirect: 'manual', signal: AbortSignal.timeout
 const plain = (s, most) => { let t = String(s || '').normalize('NFKD').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2010-\u2015]/g, '-').replace(/[^ -~]/g, '').replace(/\(\s*\)|\[\s*\]/g, '').replace(/\s+/g, ' ').trim(); if (!/[A-Za-z0-9]/.test(t)) t = ''; return t.length > most ? t.slice(0, most - 3).trim() + '...' : t; };
 // The cover goes ahead, once for each: only when the board has another one. Gives its name, or nothing.
 async function sendCover(e, k, item) {
-  const all = (item.album || item).images || [], u = all.filter(i => /^https:\/\/i\.scdn\.co\/image\/[0-9a-f]{20,60}$/.test(i?.url) && !(i.width < 40)).sort((a, b) => (a.width || 999) - (b.width || 999))[0]?.url;
+  const all = (item.album || item).images || [], u = all.filter(i => /^https:\/\/i\.scdn\.co\/image\/[0-9a-f]{20,60}$/.test(i?.url) && !(i.width > 0 && i.width < 40)).sort((a, b) => (a.width || 999) - (b.width || 999))[0]?.url;
   if (!u || typeof e.a !== 'string' || typeof jpeg === 'undefined') return;
   const name = u.slice(-12); if (e.a === name) return name;
   const r = await web(u, { signal: AbortSignal.timeout(1500) }), b = r.status === 200 && Buffer.from(await r.arrayBuffer()); if (!b || b.length > 300000) return;
