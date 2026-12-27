@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <string.h>
 #include "Character.h"
 
 // Decides which clip plays: what a tap, a rub or an action does, when to sulk, when to sleep.
@@ -41,7 +42,10 @@ class Brain {
   // The message that is playing now, or nullptr. shown() counts them, so a new one is noticed.
   const char* speaking() const { return says_ < 0 ? nullptr : actions_[says_].id; }
   uint32_t shown() const { return shown_; }
-  void answered(uint32_t now);                     // somebody replied on the screen to the newest message, so it was seen
+  void answered(uint32_t now, const char* id);     // somebody replied to the newest message of this kind, so it was seen
+  void forget(const char* id);                     // all of this kind were seen
+  int missed(const char* id) const { int n = 0; for (int i = 0; i < missed_; i++) n += !strcmp(missedId(i), id); return n; }
+  bool skip(uint32_t now);                         // ends a message, or what was played for one done here, before its time. false = nothing of that kind is playing
   bool react(const char* clip, uint32_t now);      // plays a clip for something done here
   void setLow(bool low, uint32_t now);             // a hard moment: looks down instead of standing about
   bool low() const { return isLow_; }
@@ -77,6 +81,7 @@ class Brain {
   uint32_t shown_ = 0, lowAt_ = 0;
   bool isLow_ = false;
   void say(int action) { says_ = action; shown_++; }
+  bool cut_ = false;                  // the clip playing now is only an answer to something done here
   bool live_ = false;                 // the clip playing now is a message that just came in
   bool rubbing_ = false, waking_ = false, annoyed_ = false;
   uint32_t start_ = 0, active_ = 0, taps_ = 0, answers_ = 0, tapAt_[8] = {};

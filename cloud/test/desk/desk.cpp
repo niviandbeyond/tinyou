@@ -1,5 +1,5 @@
 // The board's real Away.cpp and Lock.cpp, run on a computer. One line in, one line out:
-//   in:  join CODE | pair | pair helper | unpair | say ID | tell ID (the helper too) | mood 0/1 | take | wifi 0/1 | net 0/1 | down JSON | got ID | answer STATUS BODY | remove I | state
+//   in:  join CODE | pair | pair helper | unpair | say ID | mood 0/1 | take | wifi 0/1 | net 0/1 | down JSON | got ID | answer STATUS BODY | remove I | state
 //   out: JOIN URL BODY | SUBSCRIBED | UP ID JSON | and an answer to each question
 #include <iostream>
 #include <condition_variable>
@@ -63,7 +63,7 @@ static void days() {
   std::string s;
   char by[Diary::BY], text[Diary::TEXT + 1];
   if (Away::freshCalendar()) diary.tellAll();
-  while (Away::shared(r)) if (diary.heard(r.id, r.v, r.words, today(), by, text, r.live) == Diary::Finished) { s += std::string("FINISHED ") + by + ": " + text + "; "; char* p = strchr(by, '~'); Away::said("done", text, false, p ? p + 1 : ""); }
+  while (Away::shared(r)) if (diary.heard(r.id, r.v, r.words, today(), by, text, r.live) == Diary::Finished) { s += std::string("FINISHED ") + by + ": " + text + "; "; char* p = strchr(by, '~'); Away::said("done", text, p ? p + 1 : ""); }
   diary.stamp(ms(), any);
   static int from = -1;
   from = diary.unsent(from, "Sam", r);
@@ -80,7 +80,6 @@ int main() {
     if (w == "join") say(Away::join(a.c_str()) ? "ok" : "no");
     else if (w == "pair") say(std::string("CODE ") + Away::openPairing(a == "helper").c_str());
     else if (w == "unpair") { Away::closePairing(); say("ok"); }
-    else if (w == "tell") { size_t s = a.find(' '); Away::said(a.substr(0, s).c_str(), s == std::string::npos ? "" : a.c_str() + s + 1, true); say("ok"); }
     else if (w == "days") days();
     else if (w == "add") { Diary::Entry e = {}; int d, m, r, n; sscanf(a.c_str(), "%d %d %d %n", &d, &m, &r, &n); e.day = today() + d; e.minute = m; e.repeat = r; strncpy(e.text, a.c_str() + n, Diary::TEXT); say(diary.set(-1, e, today()) ? "ok" : "no"); }
     else if (w == "finish") { int i = atoi(a.c_str()); Away::said("done", diary.entry(i).text); diary.done(i, today()); say("ok"); }
@@ -90,7 +89,7 @@ int main() {
     else if (w == "cover") { uint8_t c[Away::COVER] = {}; char h[3]; std::string x; Away::cover(c, coverName); for (uint8_t b : c) { snprintf(h, 3, "%02x", b); x += h; } say("COVER " + x); }
     else if (w == "mood") { Away::mood(a == "1"); say("ok"); }
     else if (w == "say") { size_t s = a.find(' '); Away::said(a.substr(0, s).c_str(), s == std::string::npos ? "" : a.c_str() + s + 1); say("ok"); }
-    else if (w == "take") { Message m; int64_t t; bool h; if (Away::take(m, t, h)) say(std::string(h ? "HELPER " : "GOT ") + m.action + " " + std::to_string(t) + (m.text[0] ? std::string(" ") + m.text : "")); else say("NONE"); }
+    else if (w == "take") { Message m; int64_t t; bool h; if (Away::take(m, t, h)) say(std::string(h ? "MINE " : "GOT ") + m.action + " " + std::to_string(t) + (m.text[0] ? std::string(" ") + m.text : "")); else say("NONE"); }
     else if (w == "wifi") { wifi = a == "1"; if (!wifi && client && client->on) { client->on = false; event(MQTT_EVENT_DISCONNECTED); } say("ok"); if (wifi) connectNow(); }
     else if (w == "down") { esp_mqtt_event_t e = {}; std::string b = a; e.data = &b[0]; e.data_len = e.total_data_len = (int)b.size(); if (client && client->on) { inside = true; event(MQTT_EVENT_DATA, e); inside = false; } }
     else if (w == "got") { esp_mqtt_event_t e = {}; e.msg_id = atoi(a.c_str()); { std::lock_guard<std::mutex> g(api); if (client) client->waiting.erase(e.msg_id); } event(MQTT_EVENT_PUBLISHED, e); }

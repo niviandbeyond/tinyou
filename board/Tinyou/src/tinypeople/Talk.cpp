@@ -1,7 +1,7 @@
 #include "Talk.h"
 #include <string.h>
 
-static const int TILE_X[3] = { 55, 160, 265 }, TILE_Y = 202, TILE_TOP = 166, MORE_X = 276, MORE_Y = 150, SPOT_X = 30, SPOT_Y = 208, MENU_X = 296, MENU_Y = 24;
+static const int TILE_X[3] = { 55, 160, 265 }, TILE_Y = 202, TILE_TOP = 166, MORE_X = 276, WRITE_X = 44, MORE_Y = 150, SPOT_X = 30, SPOT_Y = 208, MENU_X = 296, MENU_Y = 24;
 
 const TalkAfter* Talk::heard(const char* action, uint32_t now) {
   const TalkAfter* a = after(l_, action);
@@ -49,7 +49,8 @@ int Talk::pieces(Piece* out) const {
   const char* const* c = choices();
   for (int i = 0; i < 3; i++) out[i] = { c[i], (int16_t)TILE_X[i], TILE_Y };
   out[3] = { "more", MORE_X, MORE_Y };
-  return 4;
+  out[4] = { "write", WRITE_X, MORE_Y };
+  return 5;
 }
 
 bool Talk::over(int x, int y) const { return resting_ && (open_ || (y > 165 && (x < 72 || x > 248))); }

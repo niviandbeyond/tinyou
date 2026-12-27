@@ -17,7 +17,7 @@ struct TalkLists {
 class Talk {
  public:
   struct Piece { const char* clip; int16_t x, y; };                     // a button and its middle
-  static const int PIECES = 4;
+  static const int PIECES = 5;
   // Page `page` of the replies that fit `after` (may be nullptr) at this hour, always three. Pages start again after the last.
   static const char* const* fitting(const TalkLists& l, const TalkAfter* after, int page, int hour);
   static const TalkAfter* after(const TalkLists& l, const char* action);
@@ -28,10 +28,13 @@ class Talk {
   bool tap(int x, int y, uint32_t now, const TalkReply*& sent);         // false = the tap is for the figure
   bool over(int x, int y) const;                                        // would tap() take it?
   bool onMenu(int x, int y) const { return resting_ && !open_ && x > 262 && y < 56; }   // the button in the top corner
+  bool onWrite(int x, int y) const { return resting_ && open_ && x < 95 && y > 122 && y < 166; }  // the keyboard, instead of a ready answer
+  const char* about() const { return last_ ? last_->action : ""; }       // the message that the replies belong to
   void offer(uint32_t now);                                             // opens the replies, as the speech bubble does
   void close();
   int pieces(Piece* out) const;                                         // what to draw now, 0 while the figure is busy
   uint32_t look() const { return look_; }                               // changes when pieces() does
+  bool offering() const { return open_; }
   bool answering() const { return open_ && last_; }                     // the replies belong to a message
 
  private:

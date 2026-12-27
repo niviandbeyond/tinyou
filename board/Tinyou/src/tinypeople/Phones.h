@@ -28,6 +28,8 @@ void showFestivals(const char* json);   // and the festivals and holidays, see P
 bool takePlan(String& text);            // true once when a phone changed them; already checked with Plan::read
 void said(const char* id, uint32_t at, const char* text = ""); // a reply from the desk screen. The phones see the newest few, also after a power cut; at = local seconds, 0 = not known
 bool take(Message& m);                 // the next message from a phone, false when there is none
+bool open();                           // somebody asked for the hotspot, and it is still there
+void close();
 String wifiCode();                     // opens the hotspot, if it is not open. Text for the "join" QR code
 String openPairing();                  // new one-time code, returns the text for the "open" QR code
 void closePairing();

@@ -41,7 +41,7 @@ async function syncDays() {
       days = [...got.filter(g => !mine.some(e => e.id === g.id)), ...mine]; await putDays(); $('ds').textContent = full ? 'The list is full. Remove something first.' : ''; drawDays();
       return;
     }
-  } catch { $('ds').textContent = days.some(e => e.wait) ? 'Not sent yet. It goes when this phone is online.' : 'Not connected'; } finally { syncing = false; }
+  } catch { $('ds').textContent = days.some(e => e.wait) ? 'Not sent yet. It goes when this phone is online.' : 'No answer. Check the internet'; } finally { syncing = false; }
 }
 async function change(e) { e.v = Math.max(Date.now(), (e.v || 0) + 1); e.wait = true; e.by = (me.who === 'him' ? me.him : me.her) || ''; days = [...days.filter(x => x.id !== e.id), e]; await putDays(); drawDays(true); await syncDays(); }
 

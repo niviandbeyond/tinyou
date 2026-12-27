@@ -31,7 +31,7 @@ The BOOT button also works when touch does not:
 | A short press | The figure says "I love you" |
 | 1 second | Add a phone |
 | 4 seconds | Color and touch setup |
-| 10 seconds | Forget everything: phones, Wi-Fi and AWS. After that the board needs a new board code |
+| 10 seconds | Ask on the screen whether to forget everything: phones, Wi-Fi and AWS. It needs two taps there. After that the board needs a new board code |
 
 ## 2. A first phone, at home
 

@@ -1,6 +1,6 @@
 # Discord
 
-A private Discord channel sends hearts, reminders and short notes to the board, and shows what is tapped there as an answer. Typed answers never go to Discord.
+A private Discord channel for the person who lives with the board. What they send there goes to the phone of the other one, as if it was tapped on the board, and what the phone sends is announced in the channel. Typed words from the phone never go to Discord.
 
 You need Tinyou [running through AWS](../../docs/guide.md#4-aws-for-messages-from-anywhere) first, and a computer that is always on, such as a Raspberry Pi. The bot connects out only, so your router needs no open port. The Pi and the board do not have to be in the same home.
 
@@ -34,25 +34,25 @@ Already have a bot made with discord.py? Add `Tinyou` from `tinyou_discord.py` t
 1. Plug the board into a USB port of the Pi. The screen restarts.
 2. Type `sudo tinyou-link` and wait for **DONE**. The board makes a key and hands it over through the cable. It is not shown anywhere.
 3. Put the board back in its place.
-4. In Discord, type `/tinyou setup` and pick your partner. It makes the channel **tinyou**, which only the two of you, the bot and the server's administrators can see.
+4. In Discord, type `/tinyou setup`. It makes the channel **tinyou**, which only you, the bot and the server's administrators can see.
 
 ## The commands
 
 | Command | What it does |
 |---|---|
 | `/tinyou buttons` | A button for everything you can send |
-| `/tinyou send` | Hearts, hugs, "Time for lunch", "Drink some water" and the other ready-made lines |
+| `/tinyou send` | A ready-made line from the list, or your own words |
 | `/tinyou note` | A short note of up to 160 letters |
 | `/tinyou calendar` | The shared reminders and festivals of the next two weeks |
-| `/tinyou status` | Is the board online, awake, and does something wait for it? |
-| `/tinyou setup` | The owner makes the channel. A channel called tinyou is used when it is there already and only the two of you can see it |
+| `/tinyou status` | Is the board online, awake, and does something wait for it? It asks the board first, which can take 25 seconds |
+| `/tinyou setup` | The owner makes the channel. A channel called tinyou is used when it is there already. The answer says who else can see it |
 | `/tinyou unlink` | The owner ends the link, on both sides |
 
-What is tapped on the board as an answer appears in the channel, with buttons to answer again. An answer can take up to a minute. The board cannot tell the two of you apart in Discord: whatever comes from there plays as a message from the figure.
+What the phone sends appears in the channel, with a mention and with buttons that fit as an answer. It can take up to a minute. What you tap on the board yourself does not appear there.
 
-The channel also hears when a shared reminder is due and when one of you has finished it. Every command works only in that channel; only `/tinyou setup` works elsewhere too.
+The channel also hears when a shared reminder is due and when somebody has finished it. Every command works only in that channel; only `/tinyou setup` works elsewhere too.
 
-**What Discord never gets:** messages between the phone and the board, and the words of a typed answer. The channel only says that there is one on the phone.
+**What Discord never gets:** typed words from the phone, and anything said on the board. For a typed note the channel only says that there is one on the board.
 
 ## A page for your own screen
 

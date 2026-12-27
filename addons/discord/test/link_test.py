@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import tinyou_link as L  # noqa: E402
 
 L.SOON = L.QUIET = .02
+L.PATIENCE = .3
 KEY, bad = "tinyou:abcdefgh." + "K" * 43, 0
 
 
@@ -58,6 +59,7 @@ async def main():
         answer["send"] = 429; k.waiting = 0; box.clear(); now[0] += 999; await k.look(); ok(not k.data["gone"], "a full mailbox does not end the link")
         answer["send"] = 401; now[0] += 999; await k.look(); ok(k.data["gone"], "a refused key does")
         answer["send"] = 200; k = make(); k.save(linked=True)
+        ok(await k.send("hug") == L.Old and not box, "an older screen would take it for the partner's"); k.save(relays=True)
         ok([await k.send("hug") for _ in range(12)].count(L.Sent) == L.MOST and len(box) == L.MOST, "it leaves room for the phones")
         box.clear(); k = make(); k.save(linked=True); shown = []
 

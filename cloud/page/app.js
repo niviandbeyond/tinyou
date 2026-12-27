@@ -67,7 +67,7 @@ async function look() {
     if (fresh && loud) heart(); loud = true; if (fresh || Date.now() - daysAt > 30000) { daysAt = Date.now(); syncDays(); }
     if (Date.now() > note) $('s').textContent = s.waiting ? 'Kept until the desk screen is back online' : 'Everything has arrived';
     if (!s.push && 'PushManager' in window && Notification.permission === 'granted' && !ringing) { ringing = true; bell().catch(() => { }).finally(() => { ringing = false; }); }          // never holds up the messages
-  } catch { $('s').textContent = 'Not connected'; } finally { busy = false; }
+  } catch { $('s').textContent = navigator.onLine ? 'No answer. Check the internet' : 'This phone is offline'; } finally { busy = false; }
 }
 
 async function bell() {

@@ -53,8 +53,8 @@ const char* DOWN = "tinyou/desk/down";
 const int PHONES = 8, WAITING = 16;
 const uint32_t PAIR_MS = 180000;
 
-struct Mail { Message m; int64_t sent; bool helper; };
-struct Said { char id[16], text[Away::TEXT + 1]; bool helper; char but[9]; };
+struct Mail { Message m; int64_t sent; bool mine; };
+struct Said { char id[16], text[Away::TEXT + 1], but[9]; };
 struct Reply { Said what; char phone[9]; uint64_t n; int ticket; };         // ticket = the number MQTT gave it, 0 = not on its way
 
 Preferences store;
@@ -131,6 +131,13 @@ String letter(Reply& r) {                                                   // "
   if (r.what.text[0]) memcpy(words + k, "&t=", 3);
   if (!p || !Lock::seal(*p, r.n, words, c, sizeof c)) return "";
   return String("{\"t\":\"say\",\"id\":\"") + r.phone + "\",\"n\":" + String(r.n) + ",\"c\":\"" + c + "\"}";
+}
+
+String here(Lock::Phone& p, char* words, size_t most, char* c, size_t room) {      // for the helper: the board is there, and awake or not
+  uint64_t at = Lock::next(p, now());
+  snprintf(words, most, "v=1&say=here&me=1&awake=%d", (int)awake_);
+  if (!Lock::seal(p, at, words, c, room)) return "";
+  return String("{\"t\":\"say\",\"id\":\"") + p.id + "\",\"n\":" + String(at) + ",\"c\":\"" + c + "\"}";
 }
 
 void add(const Said& what, Lock::Phone& p) {
@@ -247,12 +254,8 @@ void arrived(char* json) {
       Lock::mark(*p, n);
       bool good = readMessage(words, m.m);
       if (good && p->helper && p != &coming && !strcmp(m.m.action, "ping")) {           // asks often, so nothing is written to flash for it
-        uint64_t at = Lock::next(*p, now());
-        snprintf(words, sizeof words, "v=1&say=here&awake=%d", (int)awake_);
-        if (Lock::seal(*p, at, words, c, sizeof c)) {
-          String s = String("{\"t\":\"say\",\"id\":\"") + p->id + "\",\"n\":" + String(at) + ",\"c\":\"" + c + "\"}";
-          esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true);
-        }
+        String s = here(*p, words, sizeof words, c, sizeof c);
+        if (s.length()) esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true);
         ping = true;
       } else if (good && !strcmp(m.m.action, "hello")) {
         int old = p == &coming && coming.helper ? helperAt() : -1;                       // one helper at a time
@@ -274,7 +277,20 @@ void arrived(char* json) {
         else if (!strcmp(songOf.id, p->id)) noSong();
       } else if (good && p != &coming) {
         m.sent = min((int64_t)(n / 1000), (int64_t)time(nullptr));
-        m.helper = p->helper;
+        m.mine = p->helper;
+        static Said s;
+        s = {};
+        int h = helperAt();
+        if (p->helper) {                                                              // he said it somewhere else: to her phones
+          strlcpy(s.id, m.m.action, sizeof s.id);
+          if (strlen(m.m.text) < sizeof s.text) strcpy(s.text, m.m.text);
+          for (int i = 0; i < phoneCount; i++) if (!phones[i].helper) add(s, phones[i]);
+        } else if (h >= 0) {                                                          // he hears there that something came: which button, never typed words
+          strcpy(s.id, "got");
+          strlcpy(s.text, m.m.action, sizeof s.text);
+          add(s, phones[h]);
+        }
+        keepReplies();
         xQueueSend(mail, &m, 0);
       }
       if (!ping) keepPhones();
@@ -429,6 +445,11 @@ void post() {
   String s;
   { Guard g; if (tellAgain) { tellAgain = false; s = hello(); } }
   if (s.length()) esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true);
+  static bool told = true;
+  if (told != awake_) {                                                                // the helper hears it without asking
+    { Guard g; told = awake_; char words[48], c[128]; s = helperAt() >= 0 ? here(phones[helperAt()], words, sizeof words, c, sizeof c) : String(); }
+    if (s.length()) esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true);
+  }
   if (!uxQueueMessagesWaiting(calIn) && (calAsk || calGap) && millis() - calAskAt > 1000) {
     { Guard g; calAskAt = millis(); calAsk = calGap = false; s = "{\"t\":\"cal?\",\"at\":" + String(calSince) + "}"; }
     if (esp_mqtt_client_enqueue(mqtt, UP, s.c_str(), s.length(), 1, 0, true) < 0) calAsk = true;
@@ -519,7 +540,7 @@ void run(void*) {
       Guard g;
       bool shared = !strcmp(what.id, "due") || !strcmp(what.id, "done");                 // about the calendar, which the helper may read
       for (int i = 0; i < phoneCount; i++) if (!phones[i].helper && strcmp(phones[i].id, what.but)) add(what, phones[i]);
-      if ((what.helper || shared) && helperAt() >= 0) { if (!shared) what.text[0] = 0; add(what, phones[helperAt()]); }
+      if (shared && helperAt() >= 0) add(what, phones[helperAt()]);
       tidy();
       keepPhones();
     }
@@ -548,7 +569,7 @@ void Away::begin(const char* him, const char* her, Music music) {
   pageAt = store.getString("page", "");
   size_t n = store.getBytesLength("phones");
   if (n && n <= sizeof phones && n % sizeof(Lock::Phone) == 0) { store.getBytes("phones", phones, n); count_ = phoneCount = n / sizeof(Lock::Phone); helper_ = helperAt(); }
-  String made = String(him) + "|" + her + "|2";                               // the last number changes when letter() writes something else, or Reply looks different
+  String made = String(him) + "|" + her + "|3";                               // the last number changes when letter() writes something else, or Reply looks different
   if (store.getString("made", "") == made) {
     n = store.getBytesLength("replies");
     if (n && n <= sizeof reply && n % sizeof(Reply) == 0) { store.getBytes("replies", reply, n); replies = n / sizeof(Reply); }
@@ -581,20 +602,19 @@ void Away::leave() { Guard g; code_ = "-"; }
 Away::State Away::state() { return (State)state_.load(); }
 String Away::page() { Guard g; return pageAt; }
 
-bool Away::take(Message& m, int64_t& sent, bool& helper) {
+bool Away::take(Message& m, int64_t& sent, bool& mine) {
   Mail x;
   if (xQueueReceive(mail, &x, 0) != pdTRUE) return false;
   m = x.m;
   sent = x.sent;
-  helper = x.helper;
+  mine = x.mine;
   return true;
 }
 
-void Away::said(const char* id, const char* text, bool helper, const char* but) {
+void Away::said(const char* id, const char* text, const char* but) {
   Said s = {};
   strlcpy(s.id, id, sizeof s.id);
   strlcpy(s.text, text, sizeof s.text);
-  s.helper = helper;
   strlcpy(s.but, but, sizeof s.but);
   if (count_ && clockSet()) xQueueSend(spoken, &s, 0);
 }

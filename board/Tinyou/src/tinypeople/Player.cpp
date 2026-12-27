@@ -108,7 +108,7 @@ bool Player::setTop(const Top* t, int count) {
   bool kept;
   uint8_t* memory = bench(this, kept);
   if (!memory) return false;
-  for (int i = 0; i < count && i < 4; i++) {
+  for (int i = 0; i < count && i < 5; i++) {
     if (t[i].clip < 0) return false;
     const TpClip& c = who_.clips[t[i].clip];
     const TpFrame& f = who_.frames[c.first];
@@ -127,10 +127,11 @@ uint8_t* Player::addTop(int x, int y, int w, int h, const uint16_t* palette) {
   uint8_t* memory = bench(this, kept);
   if (!kept) tops_ = used_ = 0;
   if (!memory || tops_ == 5 || used_ + w * h > BENCH) return nullptr;
-  own_ = {};
-  own_.w = w;
-  own_.h = h;
-  top_[tops_++] = { &own_, memory + used_, palette, { x, y, x + w, y + h }, 256 };
+  TpFrame& own = own_[owns_++ & 1];                    // two at a time: the cover and the title
+  own = {};
+  own.w = w;
+  own.h = h;
+  top_[tops_++] = { &own, memory + used_, palette, { x, y, x + w, y + h }, 256 };
   uint8_t* to = memory + used_;
   used_ += w * h;
   return to;

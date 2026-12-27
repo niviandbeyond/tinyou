@@ -83,7 +83,9 @@ static void qr(const String& text, int left = 132, int top = 32, int room = 176)
   esp_qrcode_generate(&c, text.c_str());
 }
 
+static bool cameNew = false;                           // she sent something while another page was open
 static void go(View v, uint32_t now) {
+  cameNew = false;
   if (view == View::Open && v != View::Open) Phones::closePairing();
   view = v;
   player.setTop(nullptr, 0);
@@ -101,19 +103,22 @@ static void go(View v, uint32_t now) {
   }
 }
 
-// BOOT: short press = play BOOT_ACTION, 1 s = add a phone, 4 s = screen setup, 10 s = forget every phone.
+static void forgetAll(uint32_t now) { Phones::forgetAll(); Away::leave(); go(View::Forgotten, now); }
+
+// BOOT: short press = play BOOT_ACTION, 1 s = add a phone, 4 s = screen setup, 10 s = asks whether to erase everything.
 // On the setup screen: short press = next colour option, 1 s = turn the picture over.
 static void bootButton(uint32_t now) {
   static bool was = false;
   static uint32_t at = 0;
   bool is = digitalRead(BOARD.button) == LOW;
+  if (view == View::Forgotten) { was = is; return; }                   // it starts again by itself
   if (is && !was) at = now;
   if (!is && was && now - at > 30) {
     uint32_t held = now - at;
     if (held > 10000) {
-      Phones::forgetAll();
-      Away::leave();
-      go(View::Forgotten, now);
+      if (view == View::Pages && menu->page() == Menu::Erase) return forgetAll(now);      // a second long hold, for a screen that takes no taps
+      go(View::Pages, now);
+      menu->open(now, Menu::Erase);
     } else if (view == View::Setup) {
       int look = screen.look();
       screen.setLook(held > 1000 ? look ^ 8 : (look & 8) | ((look + 1) & 7));
@@ -167,7 +172,7 @@ static void cards(uint32_t now) {
       if (now - viewAt > 2500) { brain.act("wave", now); go(View::People, now); }
       break;
     case View::Forgotten:
-      if (now - viewAt > 3000) ESP.restart();
+      if (now - viewAt > (Away::joined() ? 30000 : 3000)) ESP.restart();      // the line to AWS can take a while to stop, and only then its key goes
       break;
     case View::People: case View::Pages: break;
   }
@@ -260,21 +265,39 @@ static void note(const char* id, bool mine, uint32_t at, const char* text = null
   typedNew |= text && *text;
 }
 
-static bool discord = false;                           // the newest message came through Discord: one answer goes back there too
-static void say(const TalkReply& r, uint32_t now, bool answer) {
+// Says one of the ready lines to her. acted = the figure shows it too.
+static void say(const TalkReply& r, uint32_t now, bool acted = true) {
   Phones::said(r.id, clockNow);
-  Away::said(r.id, "", discord && answer);               // something said out of the blue is for the phone alone
-  if (answer) discord = false;
+  Away::said(r.id);
   note(r.id, true, clockNow);
   brain.setLow(false, now);
-  brain.react(r.does, now);
+  if (acted) brain.react(r.does, now);
 }
 
-// What she listens to, as a round button with the cover. A tap on it opens the page with the song.
+// Typed words just open, without anybody waving first. They count as missed until somebody touches them.
+static bool noteCame = false;
+static void letter(const char* words, uint32_t at, uint32_t now) {
+  brain.keep("text");
+  brain.setLow(false, now);
+  note("text", false, at, words);
+  noteCame = cameNew = true;
+}
+static void openNote(uint32_t now) {
+  noteCame = false;
+  if (!brain.missed("text")) brain.keep("text");
+  go(View::Pages, now);
+  menu->openNewest(now, "text", brain.missed("text"));
+}
+
+// What she listens to, as a round button with the cover, and the title on a strip at her feet. A tap on either opens the page with the song.
 static Away::Song song;
 static uint32_t songAt = 0;                            // when it was last heard of
 static bool songShown = false;                         // the button is on the screen
 static const int SONG_X = 30, SONG_Y = 154;            // its middle, above the heart
+static int stripWide = 0;                              // the strip between the two buttons, 0 = none
+enum Cut : uint8_t { Fine, PageOpen, NoWifi, NoLine };
+static Cut cut = Fine;                                 // why nothing comes from AWS, which the strip says
+static const int STRIP_Y = 213, STRIP_H = 24;
 static bool hearSong(uint32_t now) {                   // true = it is another one than before
   static Away::Song s;
   if (Away::song(s)) {
@@ -294,16 +317,24 @@ static void touched(uint32_t now) {
   if (touchMap.ready()) touchMap.find(touch.rawX(), touch.rawY(), x, y);
   if (touchMap.ready() && tapped && talk.onMenu(x, y)) return go(View::Pages, now);
   if (touchMap.ready() && tapped && songShown && brain.resting() && x < SONG_X + 32 && y > SONG_Y - 32 && y < SONG_Y + 27) { go(View::Pages, now); return menu->open(now, Menu::Listening); }
+  if (touchMap.ready() && tapped && stripWide && brain.resting() && abs(x - 160) <= min(stripWide / 2 + 6, 88) && y > STRIP_Y - 14) { if (cut == PageOpen) return Phones::close(); go(View::Pages, now); return menu->open(now, cut == NoWifi ? Menu::Wifi : cut ? Menu::Phones : Menu::Listening); }
   bool button = touchMap.ready() && talk.over(x, y);
   brain.rub(touch.rubbing() && !button, now);
   if (!(tapped || (button && touch.let()))) return;
-  if (!button || (brain.missed() && !talk.answering())) { brain.tap(now); return; }       // missed messages come first
-  bool answering = talk.answering();
+  if (!button) {
+    if (brain.skip(now)) return;                       // nobody has to wait for the end of it
+    if (brain.missed("text") && !brain.knocking()) { openNote(now); brain.forget("text"); return; }
+    int notes = brain.missed("text");                 // the knock is answered; the notes still wait
+    brain.forget("text");
+    brain.tap(now);
+    while (notes-- > 0) brain.keep("text");
+    return;
+  }
+  if (talk.answering()) brain.answered(now, talk.about());
+  if (talk.onWrite(x, y)) { talk.close(); go(View::Pages, now); return menu->write(now); }
   const TalkReply* sent;
   talk.tap(x, y, now, sent);
-  if (answering) brain.answered(now);
-  if (!sent) return;
-  say(*sent, now, answering);
+  if (sent) say(*sent, now);
 }
 
 // Shows the buttons that fit now. true = they changed, so everything is drawn again.
@@ -314,7 +345,13 @@ static bool buttons(uint32_t now) {
     if (brain.speaking()) { const TalkAfter* a = talk.heard(brain.speaking(), now); brain.setLow(a && a->low, now); }
   }
   talk.update(now, touchMap.ready() && brain.resting() && !brain.asleep(), hour);
+  static uint32_t joinedAt = 0, onAt = 0;                // a short break is not worth a word
+  if (Home::state() == Home::Joined) joinedAt = now;
+  if (Home::state() != Home::Joined || Phones::open() || Away::state() == Away::On) onAt = now;
+  Cut c = !Away::joined() ? Fine : Phones::open() ? PageOpen : now - joinedAt > 45000 ? NoWifi : now - onAt > 60000 ? NoLine : Fine;
   bool other = hearSong(now);
+  other |= c != cut;
+  cut = c;
   if (talk.look() == look && since == viewAt && !other) return false;
   since = viewAt;
   look = talk.look();
@@ -324,52 +361,55 @@ static bool buttons(uint32_t now) {
   for (int i = 0; i < n; i++) { char name[24]; snprintf(name, sizeof name, "say-%s", p[i].clip); top[i] = { CHARACTER.find(name), p[i].x, p[i].y }; }
   if (!player.setTop(top, n)) Serial.println("No room for the buttons");
   songShown = false;
-  if (n == 3 && song.title[0]) {
+  stripWide = 0;
+  if (n == 3 && !cut && song.title[0]) {
     uint8_t art[Away::COVER];
     bool have = Away::cover(art, song.cover);
     uint8_t* to = player.addTop(SONG_X - Menu::DISC / 2, SONG_Y - Menu::DISC / 2, Menu::DISC, Menu::DISC, Menu::discColors(have ? art : nullptr));
     if (to) { Menu::disc(to, have ? art + 32 : nullptr); songShown = true; }
   }
+  if (n == 3 && (cut || song.title[0])) {
+    const char* say = cut == PageOpen ? "Tap to go online" : cut == NoWifi ? "No Wi-Fi. Tap here" : cut ? "Wi-Fi is on, no internet" : nullptr;
+    int w = menu->ribbon(nullptr, 0, 0, say);
+    uint8_t* to = player.addTop(160 - w / 2, STRIP_Y, w, STRIP_H, Menu::ribbonColors());
+    if (to) { menu->ribbon(to, w, STRIP_H, say); stripWide = w; }
+  }
   player.redrawAll();
   return true;
 }
 
-static int notes = 0;                                  // typed messages that came since somebody last read them
 static bool receive(uint32_t now) {                    // an unknown action does nothing
   static Message m;
   static uint32_t at = 0;
-  static bool helper = false;
+  static bool mine = false;
   static bool holding = false;                         // one that waits because she still has three to play
   bool any = false;
   for (;;) {
     int64_t sent;
     if (!holding) {
-      helper = false;
+      mine = false;
       if (Phones::take(m)) at = clockNow;
-      else if (Away::take(m, sent, helper)) at = clockNow ? sent + (clockNow - time(nullptr)) : 0;
+      else if (Away::take(m, sent, mine)) at = clockNow ? sent + (clockNow - time(nullptr)) : 0;
       else return any;
     }
+    if (mine) { Phones::said(m.action, at, m.text); note(m.action, true, at, m.text); continue; }       // he said it himself, in Discord
+    if (!strcmp(m.action, "text")) { letter(m.text, at, now); any = true; continue; }
     Brain::Answer a = brain.act(m.action, now);
     holding = a == Brain::Busy;
     if (holding) return any;
     if (a == Brain::Ok) {
-      note(m.action, false, at, m.text);
-      discord = helper;
-      notes += m.text[0] != 0;
-      any = true;
+      note(m.action, false, at);
+      cameNew = any = true;
     }
   }
 }
 
 // Typed words go to her phones, on the hotspot and anywhere.
-static void write(const char* words, uint32_t now, bool answer) {
+static void write(const char* words, uint32_t now) {
   Phones::said("text", clockNow, words);
-  Away::said("text", words, discord && answer);                    // Discord learns only that there is a typed answer
-  if (answer) discord = false;
+  Away::said("text", words);
   note("text", true, clockNow, words);
-  brain.answered(now);
   brain.setLow(false, now);
-  brain.react(CHARACTER.find("forme") >= 0 ? "forme" : "wave", now);
 }
 
 static void tell() {
@@ -439,9 +479,8 @@ static void sharing(uint32_t now) {
     if (phone) *phone++ = 0;
     char s[Log::TEXT + 1];
     snprintf(s, sizeof s, "\xE2\x9C\x85 %s finished: %s", *by ? by : TALK_HER, text);
-    Away::said("done", s, false, phone ? phone : "");
-    if (brain.act("text", now) == Brain::Ok) notes++;
-    note("text", false, clockNow, s);
+    Away::said("done", s, phone ? phone : "");
+    letter(s, clockNow, now);
   }
   if (changed && view == View::Pages) { if (menu->page() == Menu::Due) go(View::People, now); else { menu->changed(); menu->draw(screen); screen.flush(); } }      // drawn at once: a tap must never meet an old list
   if (changed) keepDiary();
@@ -453,6 +492,19 @@ static void sharing(uint32_t now) {
 }
 
 // What she does for a reminder: the clip with the same picture, else a wave.
+// The cover of the song, square, on its page.
+static void coverAt(int x, int y) {
+  uint8_t art[Away::COVER];
+  if (!Away::cover(art, song.cover)) return;
+  const int N = Player::COVER;
+  uint16_t line[N];
+  screen.window(x, y, N, N);
+  for (int r = 0; r < N; r++) {
+    for (int i = 0; i < N; i++) { int c = art[32 + (r * N + i) / 2] >> (i & 1 ? 0 : 4) & 15; line[i] = art[2 * c] << 8 | art[2 * c + 1]; }
+    screen.row(line, N);
+  }
+}
+
 static const char* greeting(const char* words) {
   for (auto& a : ACTIONS) if (!strncmp(a.emoji, words, strcspn(words, " "))) return a.id;
   return "wave";
@@ -464,7 +516,8 @@ static void pages(uint32_t now) {
   static String keyCode;
   if (keyCode.length() && menu->page() != Menu::KeyCode) { keyCode = ""; Away::closePairing(); }
   if (Away::takePaired()) return go(View::Added, now);
-  if (receive(now) && !menu->busy()) return go(View::People, now);
+  receive(now);
+  if (cameNew && menu->untouched(now, 15000)) return go(View::People, now);      // it does not interrupt; the page has to be left alone for a while
   if (menu->idle(now)) return go(View::People, now);
   followDay(now);
   tell();
@@ -491,6 +544,8 @@ static void pages(uint32_t now) {
   }
   if (tapped || touch.let()) {
     int x, y;
+    if (tapped && menu->page() == Menu::Message1 && !menu->mine()) brain.answered(now, menu->about());
+    if (tapped && (menu->page() == Menu::Messages || (menu->page() == Menu::Message1 && !menu->mine() && !strcmp(menu->about(), "text")))) brain.forget("text");
     touchMap.find(touch.rawX(), touch.rawY(), x, y);
     menu->tap(x, y, now);
   }
@@ -500,10 +555,15 @@ static void pages(uint32_t now) {
     case Menu::Say: go(View::People, now); if (!brain.resting() || brain.asleep()) brain.react("idle", now); talk.offer(now); return;
     case Menu::Play: go(View::People, now); brain.actNow(w.id, now); return;
     case Menu::Reply:
-      brain.answered(now);
-      for (auto& r : TALK_REPLIES) if (!strcmp(r.id, w.id)) { talk.close(); say(r, now, true); break; }
+      for (auto& r : TALK_REPLIES) if (!strcmp(r.id, w.id)) {
+        bool acted = strcmp(r.does, "forme");              // a kiss is worth seeing; for the rest it is enough to know that it went
+        talk.close();
+        say(r, now, acted);
+        if (acted) break;
+        return menu->sent(now, r.icon, r.text);
+      }
       return go(View::People, now);
-    case Menu::Send: write(menu->words(), now, w.number); return go(View::People, now);
+    case Menu::Send: write(menu->words(), now); return menu->sent(now, "", menu->words());
     case Menu::Keep: {
       bool ok = diary.set(w.number, menu->entry(), clockNow / 86400);
       if (ok) keepDiary();
@@ -523,6 +583,7 @@ static void pages(uint32_t now) {
     case Menu::Tick: tick(ticked ^ 1 << w.number); f.done = ticked; menu->changed(); break;
     case Menu::Join: Home::join(menu->network(), menu->password()); menu->open(now, Menu::Wifi); viewAt = now; break;
     case Menu::Leave: Home::leave(); break;
+    case Menu::EraseAll: return forgetAll(now);
     case Menu::Look: f.near = -1; break;
     case Menu::AddPhone: return go(View::Join, now);
     case Menu::Aim: return go(View::Aim, now);
@@ -537,6 +598,7 @@ static void pages(uint32_t now) {
     Meter::picture(micros() - began, screen.wireUs(), 0);
     if (menu->page() == Menu::PageCode || menu->page() == Menu::KeyCode) qr(menu->page() == Menu::KeyCode ? keyCode : Away::page(), Menu::CODE_X, Menu::CODE_Y, Menu::CODE);
     if (menu->page() == Menu::Listening && song.link[0]) qr(String("https://open.spotify.com/") + song.link, Menu::SONG_X, Menu::SONG_Y, Menu::SONG);
+    if (menu->page() == Menu::Listening) coverAt(272, 4);
     if (!menu->fits()) Serial.println("This page is too full");
   }
   delay(2);
@@ -550,14 +612,7 @@ static void people(uint32_t now) {
   receive(now);
   followDay(now);
   brain.update(now);
-  static bool reading = false;                         // she just said that there is a note: it opens when she is done
-  if (brain.speaking() && !strcmp(brain.speaking(), "text")) reading = true;
-  else if (reading && brain.resting()) {
-    reading = false;
-    go(View::Pages, now);
-    if (notes > 1) menu->open(now, Menu::Messages); else menu->openNewest(now, "text");
-    return;
-  }
+  if (noteCame && brain.resting() && !talk.offering()) return openNote(now);
   static int told = -1;                                // the reminder that she waved for; its page opens when she is done
   int due = diary.waiting();
   if (due < 0) told = -1;
@@ -702,7 +757,6 @@ static char cable(uint32_t now) {
 void loop() {
   uint32_t now = millis();
   tapped = touch.tapped(now);
-  if (tapped && view == View::Pages) notes = 0;
   if (tapped) Meter::tapped();
   char letter = cable(now);
   Meter::round(now, letter);

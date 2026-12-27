@@ -23,6 +23,7 @@ void Brain::play(int clip, uint32_t now) {
   if (clip == knock_ && !knocks_) knocks_ = rules_.knocks;
   clip_ = clip;
   says_ = -1;
+  cut_ = false;
   frame_ = 0;
   start_ = now;
 }
@@ -137,9 +138,23 @@ Brain::Answer Brain::act(const char* id, uint32_t now) {
   return Ok;
 }
 
-void Brain::answered(uint32_t now) {
+void Brain::answered(uint32_t now, const char* id) {      // the others stay until somebody looks at them
   active_ = now;
-  if (missed_) missed_--;               // older ones stay until somebody looks at them
+  for (int i = missed_; i--;) if (!strcmp(missedId(i), id)) { memmove(kept_ + i, kept_ + i + 1, --missed_ - i); return; }
+}
+
+void Brain::forget(const char* id) {
+  int n = 0;
+  for (int i = 0; i < missed_; i++) if (strcmp(missedId(i), id)) kept_[n++] = kept_[i];
+  missed_ = n;
+}
+
+bool Brain::skip(uint32_t now) {
+  if (knocks_ || resting() || (says_ < 0 && !cut_) || now - start_ < 500) return false;
+  if (says_ >= 0) { taps_++; if (live_) answered(now, actions_[says_].id); }
+  active_ = now;
+  next(now);
+  return true;
 }
 
 bool Brain::react(const char* clip, uint32_t now) {
@@ -148,6 +163,7 @@ bool Brain::react(const char* clip, uint32_t now) {
   active_ = now;
   live_ = false;
   play(c, now);
+  cut_ = true;
   return true;
 }
 

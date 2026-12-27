@@ -1,12 +1,13 @@
 #include "Menu.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 static constexpr uint16_t WALL = Paper::rgb(255, 236, 212), CARD = Paper::rgb(255, 250, 240), EDGE = Paper::rgb(226, 188, 150), INK = Paper::rgb(59, 36, 23), SOFT = Paper::rgb(142, 104, 78),
                           RED = Paper::rgb(201, 64, 44), PINK = Paper::rgb(255, 222, 214), GREEN = Paper::rgb(58, 146, 104), WHITE = Paper::rgb(255, 255, 255), KEY = Paper::rgb(246, 220, 190), PAST = Paper::rgb(196, 164, 136);
 enum { SMALL, PLAIN, BIG };
-enum Id { BACK = 1, CLOSE, UP, DOWN, MORE, PLAY, ANSWER, MONTH, PREV, NEXT, LEAVE, LOOK, ADD, AIM, SHIFT, ERASE, SYMBOLS, SPACE, JOIN, HOME_ONLY, SOME, ONWARD, WRITE, SEND, NEW, SAVE, DROP, WORDS, LIKE, EARLIER, LATER, LESS, FURTHER, OFTEN, DONE = OFTEN + 3, SNOOZE, ROW = 100, TILE = 200, KEYS = 300, DAY = 500, READY = 600 };
+enum Id { BACK = 1, CLOSE, UP, DOWN, MORE, PLAY, MONTH, PREV, NEXT, LEAVE, WIPE, LOOK, ADD, AIM, SHIFT, ERASE, SYMBOLS, SPACE, JOIN, HOME_ONLY, SOME, ONWARD, WRITE, SEND, NEW, SAVE, DROP, WORDS, LIKE, EARLIER, LATER, LESS, FURTHER, OFTEN, DONE = OFTEN + 3, SNOOZE, ROW = 100, TILE = 200, KEYS = 300, DAY = 500, READY = 600 };
 static const int LIST = 4, ROW_Y = 46, ROW_STEP = 48, ROW_H = 44;
 static const struct { const char* words; Diary::Repeat repeat; } READYMADE[] = { { "🎂 Birthday", Diary::Yearly }, { "💍 Anniversary", Diary::Yearly }, { "💧 Drink water", Diary::Once }, { "🍱 Lunch", Diary::Once },
   { "💊 Medicine", Diary::Once }, { "📞 Call home", Diary::Once }, { "🛒 Shopping", Diary::Once }, { "💐 Date night", Diary::Once } };
@@ -57,13 +58,22 @@ void Menu::go(Page p) {
   if (p == KeyCode) ask(NewKey);
 }
 
-void Menu::show(const Log::Entry& e) {                                  // a copy, because newer messages may push it out
+void Menu::show(const Log::Entry& e, int fresh) {                       // a copy, because newer messages may push it out
   open_ = e;
+  fresh_ = fresh;
   strncpy(said_, log_.words(e), sizeof said_ - 1);
 }
 
-void Menu::openNewest(uint32_t now, const char* id) {
-  for (int i = 0; i < log_.count(); i++) if (!log_.newest(i).mine && !strcmp(log_.newest(i).id, id)) { open(now, Message1); show(log_.newest(i)); return; }
+void Menu::write(uint32_t now) { open(now, Write); from_ = Messages; keys_ = 1; }
+
+void Menu::sent(uint32_t now, const char* icon, const char* words) {
+  sentIcon_ = icon;
+  snprintf(said_, sizeof said_, "%s", words);                            // before the typed words are forgotten
+  open(now, Sent);
+}
+
+void Menu::openNewest(uint32_t now, const char* id, int fresh) {
+  for (int i = 0; i < log_.count(); i++) if (!log_.newest(i).mine && !strcmp(log_.newest(i).id, id)) { open(now, Message1); show(log_.newest(i), fresh); return; }
   open(now, Messages);
 }
 
@@ -242,47 +252,65 @@ void Menu::messages() {
   rows(log_.count());
 }
 
+// One message. What fits as an answer is right under it, so one tap sends it.
 void Menu::message() {
-  head(open_.mine ? "You said" : l_.her);
+  char t[40], who[48];
+  snprintf(who, sizeof who, fresh_ > 1 ? "%s, %d new" : "%s", l_.her, fresh_);
+  head(open_.mine ? "You said" : who);
+  corner(CLOSE, "Close");
   Face k = look(open_.id, open_.mine);
-  char t[40];
   when(t, sizeof t, open_.at, facts.now);
+  int h = open_.mine ? 128 : 84;
+  paper_.box(8, 46, 304, h, 16, CARD);
   if (open_.text) {                                                      // as large as fits
     static const int STEP[] = { 17, 21, 30 };
     int f = BIG, lines;
-    while ((lines = flow(said_, f, 0, 0, 276, STEP[f], false)) * (f < BIG && emojiIn(said_) ? 30 : STEP[f]) > 106 && f > SMALL) f--;
+    while ((lines = flow(said_, f, 0, 0, 288, STEP[f], false)) * (f < BIG && emojiIn(said_) ? 30 : STEP[f]) > h - 8 && f > SMALL) f--;
     int step = emojiIn(said_) ? 30 : STEP[f];
-    if (lines * step > 112) step = 112 / lines;
-    paper_.box(12, 46, 296, 134, 16, CARD);
-    flow(said_, f, 22, 105 - (lines - 1) * step / 2, 276, step, true);
-    paper_.text(160, 170, SMALL, t, SOFT, Paper::Middle, 276);
-    button(WRITE, 12, 188, 142, "Write", false);
-    if (!open_.mine) button(ANSWER, 166, 188, 142, "Quick reply");
-    return;
+    if (lines * step > h - 4) step = (h - 4) / lines;
+    flow(said_, f, 16, 46 + h / 2 - (lines - 1) * step / 2, 288, step, true);
+  } else {
+    icon(k.icon, 160, 46 + h / 2 - 18);
+    paper_.text(160, 46 + h / 2 + 18, BIG, k.text, INK, Paper::Middle, 288);
+    if (!open_.mine) paper_.hot(PLAY, 8, 46, 304, h);                    // she does it again
   }
-  paper_.box(12, 52, 296, 122, 16, CARD);
-  icon(k.icon, 160, 80);
-  paper_.text(160, 116, BIG, k.text, INK, Paper::Middle, 284);
-  paper_.text(160, 148, PLAIN, t, SOFT, Paper::Middle, 284);
-  if (open_.mine) return;
-  button(PLAY, 12, 186, 142, "Play it again", false);
-  button(ANSWER, 166, 186, 142, "Reply");
+  if (!open_.mine) return answers(t);
+  paper_.text(16, 209, SMALL, t, SOFT, Paper::Left, 140);
+  button(WRITE, 166, 188, 142, "Write");
 }
 
-void Menu::replies() {
-  head("Reply");
-  int hour = facts.now ? facts.now / 3600 % 24 : -1;
-  const char* const* r = Talk::fitting(l_.talk, Talk::after(l_.talk, open_.id), turn_, hour);
+void Menu::answers(const char* time) {
+  auto small = [&](int id, int x, const char* words) { paper_.box(x, 136, 72, 28, 14, CARD); paper_.text(x + 36, 150, PLAIN, words, RED, Paper::Middle, 66); paper_.hot(id, x ? x - 8 : 0, 131, 88, 36); };
+  small(WRITE, 8, "Write");
+  small(MORE, 240, "More");
+  paper_.text(160, 150, SMALL, time, SOFT, Paper::Middle, 150);
+  const char* const* r = Talk::fitting(l_.talk, Talk::after(l_.talk, open_.id), turn_, facts.now ? facts.now / 3600 % 24 : -1);
   for (int i = 0; i < 3; i++) {
-    int y = ROW_Y + i * ROW_STEP;
+    int x = 6 + i * 104;
     Face k = look(r[i], true);
-    paper_.box(6, y, 308, ROW_H, 12, CARD);
-    icon(k.icon, 30, y + 22);
-    paper_.text(56, y + 22, PLAIN, k.text, INK, Paper::Left, 250);
-    paper_.hot(ROW + i, 0, y - 2, 320, ROW_STEP);
+    paper_.box(x, 173, 100, 64, 14, EDGE);
+    paper_.box(x, 171, 100, 63, 14, CARD);
+    icon(k.icon, x + 50, 187);
+    char a[48];
+    snprintf(a, sizeof a, "%s", k.text);
+    char* cut = nullptr;                                                 // two lines, as even as the words allow
+    if (paper_.width(SMALL, a) > 94) for (char* c = a; (c = strchr(c, ' ')); c++) if (!cut || abs((int)strlen(c) * 2 - (int)strlen(a)) < abs((int)strlen(cut) * 2 - (int)strlen(a))) cut = c;
+    if (cut) *cut = 0;
+    paper_.text(x + 50, cut ? 209 : 215, SMALL, a, INK, Paper::Middle, 96);
+    if (cut) paper_.text(x + 50, 223, SMALL, cut + 1, INK, Paper::Middle, 96);
+    paper_.hot(ROW + i, x - 2, 168, 104, 72);
   }
-  button(MORE, 12, 192, 142, "More", false);
-  button(WRITE, 166, 192, 142, "Write");
+}
+
+void Menu::sentPage() {
+  bool on = facts.away == AwayOn || facts.phones > facts.awayPhones;
+  char s[48];
+  snprintf(s, sizeof s, on ? "Sent to %s" : "Goes to %s when online", l_.her);
+  paper_.box(12, 62, 296, 116, 16, CARD);
+  icon(!on ? "\xE2\x8F\xB3" : *sentIcon_ ? sentIcon_ : "\xE2\x9C\x85", 160, 90);
+  paper_.text(160, 122, PLAIN, s, INK, Paper::Middle, 280);
+  paper_.text(160, 152, SMALL, said_, SOFT, Paper::Middle, 280);
+  paper_.hot(CLOSE, 0, 0, 320, 240);
 }
 
 // The icon comes from the words when they start with one that has a picture.
@@ -426,6 +454,16 @@ void Menu::due() {
   button(DONE, 166, 188, 142, "Done");
 }
 
+void Menu::erase() {                                                      // BOOT was held for long: nothing goes without two taps here
+  paper_.box(0, 0, 320, 50, 0, RED);
+  paper_.text(160, 25, BIG, "Erase everything?", WHITE, Paper::Middle, 304);
+  paper_.text(160, 76, PLAIN, "Wi-Fi, all phones, Discord", INK, Paper::Middle, 304);
+  paper_.text(160, 98, PLAIN, "and the link to AWS go away.", INK, Paper::Middle, 304);
+  paper_.text(160, 122, SMALL, "Then it needs a new board code.", SOFT, Paper::Middle, 304);
+  button(CLOSE, 12, 140, 296, "Keep everything");
+  button(WIPE, 12, 190, 296, chosen_ ? "Tap again to erase" : "Erase", false);
+}
+
 void Menu::step(int by) {                                                 // around the clock, on the same day
   draft_.minute = (draft_.minute + by + 1440) % 1440;
   hint_ = nullptr;
@@ -537,7 +575,7 @@ void Menu::wifi() {
   bool in = facts.net == Joined;
   paper_.box(6, 46, 308, 40, 12, in ? GREEN : facts.net >= WrongPassword ? PINK : CARD);
   paper_.text(18, 66, PLAIN, s, in ? WHITE : INK, Paper::Left, *facts.netName && facts.net != Joining ? 210 : 284);
-  if (*facts.netName && facts.net != Joining) { paper_.box(236, 51, 72, 30, 10, CARD); paper_.text(272, 66, SMALL, "Leave", RED, Paper::Middle); paper_.hot(LEAVE, 230, 44, 90, 44); }
+  if (*facts.netName && facts.net != Joining) { paper_.box(236, 51, 72, 30, 10, CARD); paper_.text(272, 66, SMALL, chosen_ ? "Sure?" : "Leave", RED, Paper::Middle); paper_.hot(LEAVE, 230, 44, 90, 44); }
   if (facts.near < 0) { paper_.text(160, 150, PLAIN, "Looking for networks\xE2\x80\xA6", SOFT, Paper::Middle); return; }
   if (!facts.near) paper_.text(160, 140, PLAIN, "No networks found", SOFT, Paper::Middle);
   const int SHOW = 3;
@@ -617,7 +655,7 @@ void Menu::keys() {
 
 void Menu::phones() {
   head("Phones");
-  static const char* const SAYS[] = { "Works at home only", "Waiting for Wi-Fi", "Setting up\xE2\x80\xA6", "Connecting\xE2\x80\xA6", "Works from anywhere", "That code did not work", "Setting up did not work" };
+  static const char* const SAYS[] = { "Works at home only", "Waiting for Wi-Fi", "Setting up\xE2\x80\xA6", "Trying to reach AWS\xE2\x80\xA6", "Works from anywhere", "That code did not work", "Setting up did not work" };
   bool bot = facts.helper >= 0;
   int all = facts.phones + facts.awayPhones - bot;
   char s[48];
@@ -675,8 +713,28 @@ void Menu::listening() {
   button(LIKE, 12, 188, 296, s);
 }
 
+static const char* const NOTE[] = { "...####", "...####", "...#..#", "...#..#", "...#...", "...#...", ".###...", "####...", "####...", ".##...." };
+
+int Menu::ribbon(uint8_t* to, int w, int h, const char* say) const {                       // a note, then the title and who sings
+  char s[160];
+  snprintf(s, sizeof s, !say && *facts.singer ? "%s \xC2\xB7 %s" : "%s", say ? say : facts.song, facts.singer);
+  if (!to) return 26 + paper_.stamp(SMALL, s, RIBBON - 36) + 10;
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {               // round ends
+    int r = h / 2, dx = x < r ? r - x : x >= w - r ? x - (w - r - 1) : 0, dy = y < r ? r - y : y - r + 1;
+    Player::poke(to + y * w + x, dx && dx * dx + dy * dy > r * r + r ? 0 : 1);
+  }
+  if (!say) for (int y = 0; y < 10; y++) for (int x = 0; x < 7; x++) if (NOTE[y][x] == '#') Player::poke(to + (y + (h - 10) / 2) * w + x + 11, 17);
+  return 26 + paper_.stamp(SMALL, s, RIBBON - 36, to, w, h, 26) + 10;
+}
+
+const uint16_t* Menu::ribbonColors() {                                    // see Paper::stamp()
+  static uint16_t c[18];
+  for (int i = 1; i < 17; i++) c[i] = Paper::rgb(255 + (59 - 255) * (i - 1) / 15, 250 + (36 - 250) * (i - 1) / 15, 240 + (23 - 240) * (i - 1) / 15);
+  c[17] = RED;
+  return c;
+}
+
 void Menu::disc(uint8_t* to, const uint8_t* cover) {                      // a light ring with the cover in it, or a note
-  static const char* const NOTE[] = { "...####", "...####", "...#..#", "...#..#", "...#...", "...#...", ".###...", "####...", "####...", ".##...." };
   const int C = Player::COVER, EDGE_ = (DISC - C) / 2;
   for (int y = 0; y < DISC; y++) for (int x = 0; x < DISC; x++) {
     int dx = 2 * x - DISC + 1, dy = 2 * y - DISC + 1, far = dx * dx + dy * dy, cx = x - EDGE_, cy = y - EDGE_, v = far > DISC * DISC ? 0 : 17;
@@ -701,7 +759,7 @@ bool Menu::draw(RowSink& out) {
     case Start: start(); break;
     case Messages: messages(); break;
     case Message1: message(); break;
-    case Replies: replies(); break;
+    case Sent: sentPage(); break;
     case Calendar: calendar(); break;
     case Month: month(); break;
     case Reminders: reminders(); break;
@@ -714,6 +772,7 @@ bool Menu::draw(RowSink& out) {
     case Pick: pick(); break;
     case Form: form(); break;
     case Due: due(); break;
+    case Erase: erase(); break;
     case Listening: listening(); break;
   }
   paper_.draw(out, top_, low_);
@@ -748,7 +807,7 @@ void Menu::tap(int x, int y, uint32_t now) {
   if (id >= ROW) {
     int i = id - ROW;
     if (page_ == Messages) { if (here(i) < log_.count()) { show(log_.newest(here(i))); go(Message1); } }
-    else if (page_ == Replies) ask(Reply, Talk::fitting(l_.talk, Talk::after(l_.talk, open_.id), turn_, facts.now ? facts.now / 3600 % 24 : -1)[i]);
+    else if (page_ == Message1) ask(Reply, Talk::fitting(l_.talk, Talk::after(l_.talk, open_.id), turn_, facts.now ? facts.now / 3600 % 24 : -1)[i]);
     else if (page_ == Reminders) { if (shown_[i] < 0) edit(-1 - shown_[i]); else ask(Tick, nullptr, shown_[i]); }
     else if (page_ == Calendar || page_ == OneDay) { if (shown_[i] >= 0) edit(shown_[i]); }
     else if (page_ == Remove) { if (chosen_ == here(i) + 1) { int which = here(i); go(Phones); ask(DropPhone, nullptr, which); } else { chosen_ = here(i) + 1; changed(); } }
@@ -765,17 +824,17 @@ void Menu::tap(int x, int y, uint32_t now) {
         if (month_ < 0 || month_ > 11) month_ = 0;
         break;
       }
-      go(page_ == Pick ? draft_.text[0] ? Form : home_ : page_ == Form ? home_ : page_ == Write ? from_ : page_ == Message1 ? Messages : page_ == Replies ? Message1 : page_ == Month ? Calendar : page_ == Keys ? Wifi : page_ == PageCode || page_ == Remove ? Phones : page_ == KeyCode ? PageCode : Start); break;
+      go(page_ == Pick ? draft_.text[0] ? Form : home_ : page_ == Form ? home_ : page_ == Write ? from_ : page_ == Message1 ? Messages : page_ == Month ? Calendar : page_ == Keys ? Wifi : page_ == PageCode || page_ == Remove ? Phones : page_ == KeyCode ? PageCode : Start); break;
     case CLOSE: ask(Close); break;
     case UP: first_ -= page_ == Wifi ? 3 : LIST; changed(); break;
     case DOWN: first_ += page_ == Wifi ? 3 : LIST; changed(); break;
     case MORE: turn_++; changed(); break;
     case PLAY: ask(Play, open_.id); break;
-    case ANSWER: go(Replies); break;
     case MONTH: go(Month); break;
     case PREV: month_--; changed(); break;
     case NEXT: month_++; changed(); break;
-    case LEAVE: ask(Leave); break;
+    case LEAVE: if (chosen_) { chosen_ = 0; ask(Leave); } else chosen_ = 1; changed(); break;
+    case WIPE: if (chosen_) ask(EraseAll); else { chosen_ = 1; changed(); } break;
     case LOOK: facts.near = -1; first_ = 0; ask(Look); changed(); break;
     case ADD: if (facts.away == AwayOn) go(PageCode); else ask(AddPhone); break;
     case HOME_ONLY: ask(AddPhone); break;
@@ -789,7 +848,7 @@ void Menu::tap(int x, int y, uint32_t now) {
     case WRITE: from_ = page_; go(Write); keys_ = 1; break;
     case SEND:
       if (strspn(typed_, " ") == n) break;
-      if (noting()) { strcpy(draft_.text, typed_ + strspn(typed_, " ")); go(Form); } else ask(Send, nullptr, from_ == Message1 || from_ == Replies);
+      if (noting()) { strcpy(draft_.text, typed_ + strspn(typed_, " ")); go(Form); } else ask(Send, nullptr, from_ == Message1);
       break;
     case LIKE: {
       if (!*facts.song) break;

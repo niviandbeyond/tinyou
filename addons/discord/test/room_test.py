@@ -11,7 +11,7 @@ from discord import app_commands
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import tinyou_discord  # noqa: E402
 
-OWNER, PARTNER, OTHER, BOT, bad = 1, 2, 3, 9, 0
+OWNER, PARTNER, BOT, bad = 1, 2, 9, 0
 see = discord.PermissionOverwrite(view_channel=True)
 Who = type("Who", (), {"__init__": lambda self, id: setattr(self, "id", id), "bot": False})
 
@@ -22,7 +22,6 @@ class Old(discord.TextChannel):
         self.now = {i: see for i in ids}
     overwrites = property(lambda self: {Who(i): p for i, p in self.now.items()})
     def overwrites_for(self, _): return self.shut
-    async def set_permissions(self, who, overwrite): self.now[who.id] = overwrite
 
 
 def ok(x, what):
@@ -51,20 +50,22 @@ async def setup(rooms, where=5, room=0, do="setup"):
     reply = types.SimpleNamespace(is_done=lambda: bool(done), defer=nothing, send_message=tell)
     it = types.SimpleNamespace(user=Who(OWNER), channel_id=where, guild_id=5, client=client, response=reply, followup=types.SimpleNamespace(send=tell), app_permissions=types.SimpleNamespace(manage_channels=True))
     if do == "setup":
-        await t._setup(it, Who(PARTNER))
+        await t._setup(it)
     else:
-        args = {"send": ["hug"], "note": ["hello"]}.get(do, [])
+        args = {"send": ["bighug"], "note": ["hello"]}.get(do, [])
         await tree.get_command("tinyou").get_command(do).callback(it, *args)
     return t.room["channel"], made, " ".join(said)
 
 
 async def main():
     ok((await setup([]))[:2] == (77, ["tinyou"]), "none yet: it is made")
-    old = Old(False, OWNER)
-    ok((await setup([old]))[:2] == (55, []) and set(old.now) == {OWNER, PARTNER, BOT}, "a private one is used, and both can see it")
-    for room, what in ((Old(None, OWNER), "open to all"), (Old(False, OWNER, OTHER), "somebody else sees it")):
-        got = await setup([room])
-        ok(got[:2] == (0, []) and "other people" in got[2], what)
+    old = Old(False, OWNER, BOT)
+    got = await setup([old]); ok(got[:2] == (55, []) and "Done" in got[2] and set(old.now) == {OWNER, BOT}, "a private one is used")
+    got = await setup([old], room=55); ok(got[:2] == (55, []) and "yours alone" in got[2], "the same one again: it says so")
+    for room, who, what in ((Old(None, OWNER), "everyone", "open to all"), (Old(False, OWNER, PARTNER), "<@2>", "somebody else sees it")):
+        for has in (0, 55):                                             # also the channel that was made for two
+            got = await setup([room], room=has)
+            ok(got[:2] == (has, []) and f"seen by {who}." in got[2] and set(room.now) <= {OWNER, PARTNER}, what + ": it says who, and changes nothing")
     for do in ("send", "note", "buttons", "status", "calendar", "unlink"):
         got = await setup([], where=5, room=77, do=do)
         ok(got[2] == "Use this in <#77>.", f"{do} only in the channel: {got[2]}")

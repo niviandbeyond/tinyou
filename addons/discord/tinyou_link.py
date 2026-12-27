@@ -1,13 +1,14 @@
 """The Raspberry Pi's locked line to the desk screen, through the same post office as the phones.
 
 The Pi is one more "phone" with a key of its own, so it can be removed on the desk screen like any other. The key comes over
-the USB cable (tinyou-link). The screen treats it as a helper: it gets ready-made answers to what it asked, never typed words.
+the USB cable (tinyou-link). The screen treats it as the second voice of its owner: what the Pi sends goes on to the partner's phone as
+from them, and the Pi hears that the partner sent something, and which button it was, never typed words.
 It may read the shared calendar, because the two people want to see it in Discord. The calendar's key stays in memory only.
 The same rules for the locks are in cloud/page/keys.js and board/Tinyou/src/tinypeople/Lock.cpp.
 
     link = Link(key_text, "/var/lib/mybot/tinyou.json", http)       # http = an aiohttp.ClientSession
     asyncio.create_task(link.run(show))                             # show(answer) is awaited for each answer
-    await link.send("hug")                                          # Sent, Full, Unlinked or Offline
+    await link.send("bighug")                                       # Sent, Full, Unlinked, Offline or Old
 """
 import asyncio
 import base64
@@ -26,16 +27,17 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-NOTE_BYTES = 160
+NOTE_BYTES = 100
 MOST = 10                           # so many of ours may wait. The mailbox holds 60, and the phones need it too
 SOON, QUIET = 4, 60                 # seconds between two looks: just after something was sent, and the rest of the day
 PING = 600                          # how often the screen is asked how it is. Each time costs a few requests at AWS
 GRACE = 30                          # so long something may wait before we say that the screen is offline
+PATIENCE = 25                       # so long a message waits for the first answer of the screen
 PAIRING = 240                       # so long the post office may not know a new key yet
-Sent, Full, Unlinked, Offline = "sent", "full", "unlinked", "offline"
+Sent, Full, Unlinked, Offline, Old = "sent", "full", "unlinked", "offline", "old"
 DAY0 = date(1970, 1, 1)
 Plan = namedtuple("Plan", "day minute repeat text done by fixed")      # day = the next time; minute = None for a whole day; repeat 0 once, 1 weekly, 2 yearly; done = finished on that day
-Answer = namedtuple("Answer", "id by text n", defaults=("", 0))            # text: only for "due" and "done", which are about the calendar. id: from pictures/talk.json; "text" = there is a typed answer, which only the phone gets; "gone" = removed on the screen
+Answer = namedtuple("Answer", "id by text n", defaults=("", 0))            # id: "got" = the partner by sent the button text, or a typed note when text is "text"; "due" and "done" are about the calendar, with its words in text; "gone" = removed on the screen
 PAGE = re.compile(r"https://[a-z0-9.-]+\.amplifyapp\.com|http://127\.0\.0\.1:\d+")
 POST = re.compile(r"https://[a-z0-9]+\.lambda-url\.[a-z0-9-]+\.on\.aws/|http://127\.0\.0\.1:\d+/")
 
@@ -87,7 +89,7 @@ class Link:
         if not PAGE.fullmatch(d["page"].rstrip("/")):
             raise ValueError("not a Tinyou page")
         self.page, self.keys, self.http, self.path, self.status, self.clock = d["page"].rstrip("/"), Keys(d["code"]), http, path, status, clock
-        self.data = {"mark": self.keys.mark, "since": self.clock(), "last": 0, "linked": False, "gone": False, "seen": 0, "awake": None, "message": 0, "got": []}
+        self.data = {"mark": self.keys.mark, "since": self.clock(), "last": 0, "linked": False, "gone": False, "relays": False, "seen": 0, "awake": None, "message": 0, "got": []}
         try:
             with open(path) as f:
                 old = json.load(f)
@@ -98,9 +100,11 @@ class Link:
         self.words, self.api, self.read_at = None, None, 0       # from the page, so new words need no update here
         self.waiting, self.busy_until, self.pinged, self.greeted = 0, 0, 0, 0
         self.stuck = 0                                           # since when something waits that the last looks have seen, 0 = nothing
+        self.took, self.absent = 0, False                        # how often it took something; it did not answer when asked
         self.failed = {}                                         # answers that could not be shown, and how often
         self.calendar, self.asked = None, 0                       # its key, which the screen sends with its hello
         self.wake = asyncio.Event()
+        self.counting = asyncio.Lock()                           # so a message sent during a look is not counted as taken
 
     @property
     def linked(self):
@@ -109,11 +113,30 @@ class Link:
     @property
     def online(self):
         """The screen took everything, and answered not long ago."""
-        return self.linked and self.lately and not (self.stuck and self.clock() - self.stuck > GRACE)
+        return self.linked and self.lately and not self.absent and not (self.stuck and self.clock() - self.stuck > GRACE)
 
     @property
     def lately(self):
         return self.clock() - self.data["seen"] < PING + 3 * QUIET
+
+    async def there(self, ask=True):
+        """Finds out now whether the screen is there: it takes what waits, or answers. False = nothing came in time."""
+        if not self.linked:
+            return False
+        seen, began = self.data["seen"], self.took
+        if ask:
+            if self.clock() - seen < 20 and not self.waiting:
+                return True
+            self.pinged = 0
+        self.busy_until = max(self.busy_until, self.clock() + PATIENCE)
+        self.wake.set()
+        end = asyncio.get_running_loop().time() + PATIENCE
+        while asyncio.get_running_loop().time() < end:
+            if self.data["seen"] != seen or (self.took != began and not ask):      # what it took may have been older; its answer tells more
+                return True
+            await asyncio.sleep(.2)
+        self.absent = self.took == began
+        return not self.absent
 
     def save(self, **changes):
         new = {**self.data, **changes}
@@ -141,7 +164,8 @@ class Link:
                 raise ValueError("odd address")
             w = found["WORDS"]
             actions = {a: (e, l) for a, e, l in w["actions"]}
-            self.words = {"actions": actions, "all": {**{a: tuple(v) for a, v in w["act"].items()}, **actions}, "say": {k: tuple(v) for k, v in w["say"].items()}}
+            low = {a for a, v in w["act"].items() if len(v) > 2}
+            self.words = {"theirs": {**{a: tuple(v[:2]) for a, v in w["act"].items()}, **actions}, "low": low, "after": w.get("after", {}), "say": {k: tuple(v) for k, v in w["say"].items() if k != "text"}}
             self.api, self.read_at = found["TINYOU"]["api"], self.clock()
         except (ValueError, KeyError, TypeError, AttributeError, aiohttp.ClientError, asyncio.TimeoutError):
             if not self.words:
@@ -166,15 +190,24 @@ class Link:
             return Unlinked
         if not re.fullmatch(r"[a-z0-9-]{1,15}", action) or len(text.encode()) > NOTE_BYTES or (action == "text") != bool(text.strip()):
             raise ValueError("not a message")
+        if not self.data["relays"]:                                  # an older screen would play it as if the partner had sent it
+            self.pinged = 0
+            self.wake.set()
+            end = asyncio.get_running_loop().time() + PATIENCE
+            while not self.data["relays"] and asyncio.get_running_loop().time() < end:
+                await asyncio.sleep(.2)
+            if not self.data["relays"]:
+                return Old
         if self.waiting >= MOST:
             self.wake.set()                                            # it may be out of date: look soon
             return Full
         try:
-            code = await self._post(f"v=1&do={action}" + ("&t=" + quote(text, safe="") if text else ""))
+            async with self.counting:
+                code = await self._post(f"v=1&do={action}" + ("&t=" + quote(text, safe="") if text else ""))
+                self.waiting += code == 200                            # until the next look says otherwise
         except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
             return Offline
         if code == 200:
-            self.waiting += 1                                          # until the next look says otherwise
             self.busy_until = self.clock() + 120
             self.wake.set()
             try:
@@ -194,15 +227,21 @@ class Link:
                 if code != 200:
                     return []
                 self.waiting = 1
-        code, box = await self._call("inbox", {"got": self.data["got"][-100:]})
+        async with self.counting:
+            code, box = await self._call("inbox", {"got": self.data["got"][-100:]})
+            before, now = self.waiting, int(box.get("waiting", 0))
+            if code == 200:
+                self.waiting = now
         if code == 401 and self.data["linked"]:                        # removed on the desk screen
             self.save(gone=True)
             return [Answer("gone", "")]
         if code != 200:
             return []
-        took = int(box.get("waiting", 0)) < self.waiting                    # the desk took something, so it is there
-        self.waiting, out, got, seen = int(box.get("waiting", 0)), [], [], {}
-        self.stuck = 0 if not self.waiting else self.clock() if took or not self.stuck else self.stuck
+        took = now < before                    # the desk took something, so it is there
+        if took:
+            self.took, self.absent = self.took + 1, False
+        out, got, seen = [], [], {}
+        self.stuck = 0 if not now else self.clock() if took or not self.stuck else self.stuck
         for m in box.get("said", []):
             if type(m["n"]) is not int or not 0 < m["n"] < 2**53:
                 continue
@@ -215,7 +254,7 @@ class Link:
                 continue                                               # not from our screen: thrown away
             seen["seen"] = max(self.data["seen"], seen.get("seen", 0), min(m["n"] / 1000, self.clock()))
             if f.get("say") == "here":
-                seen["awake"] = f.get("awake") == "1"
+                seen["awake"], seen["relays"] = f.get("awake") == "1", f.get("me") == "1"
             elif f.get("say") == "hello":
                 seen["linked"] = True
                 try:
@@ -224,7 +263,9 @@ class Link:
                     pass
             elif f.get("say"):
                 seen["message"] = int(self.clock())
-                out.append(Answer(f["say"], f.get("by", "")[:20], f.get("t", "")[:200] if f["say"] in ("due", "done") else "", m["n"]))
+                out.append(Answer(f["say"], f.get("her" if f["say"] == "got" else "by", "")[:20], f.get("t", "")[:200], m["n"]))
+        if "seen" in seen and seen["seen"] > self.data["seen"]:
+            self.absent = False
         if seen or got != self.data["got"]:
             self.save(got=got, **seen)                                 # before they are shown, so nothing is shown twice
         if self.linked and not self.waiting and self.clock() - self.pinged > PING:       # never while something waits: a full mailbox would keep the phones out
@@ -232,12 +273,13 @@ class Link:
             what = "ping"
             if not self.calendar and self.clock() - self.asked > 6 * PING:       # after a restart: hello brings the calendar's key again
                 what = "hello"                                         # the ping follows as soon as this one is taken
-            else:
+            async with self.counting:
+                code = await self._post("v=1&do=" + what)
+                self.waiting += code == 200
+            if code == 200 and what == "hello":
+                self.asked = self.clock()
+            elif code == 200:
                 self.pinged = self.clock()
-            if await self._post("v=1&do=" + what) == 200:
-                self.waiting = 1
-                if what == "hello":
-                    self.asked = self.clock()
         return out
 
     async def plans(self, today=None, days=14):
@@ -311,7 +353,7 @@ class Link:
                 told = self.linked
                 print("tinyou is linked" if told else "tinyou is not linked", flush=True)
             self.tell()
-            wait = min(QUIET * failed, 600) if failed else SOON if self.clock() < self.busy_until or not self.linked else QUIET
+            wait = min(QUIET * failed, 600) if failed and not (failed < 4 and self.clock() < self.busy_until) else SOON if self.clock() < self.busy_until or not self.linked else QUIET
             try:
                 await asyncio.wait_for(self.wake.wait(), wait)
                 await asyncio.sleep(1)

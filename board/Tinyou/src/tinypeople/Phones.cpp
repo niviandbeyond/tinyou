@@ -90,13 +90,15 @@ void answer(int code, const char* type, const String& body) {
 }
 
 // Only over the hotspot, never from the home network the board may have joined.
-bool here() { usedAt = millis(); return web.header("Host") == HOST && web.client().localIP() == WiFi.softAPIP(); }
+bool here() { return web.header("Host") == HOST && web.client().localIP() == WiFi.softAPIP(); }
 
 // Other websites cannot send this header or use this address, so they cannot press the buttons.
-bool fromOurPage() { return here() && web.header("X-Person") == "1"; }
+// Only this counts as use: a page that is just left open asks for news all the time, and would keep the line to AWS closed.
+bool fromOurPage() { bool ok = here() && web.header("X-Person") == "1"; if (ok) usedAt = millis(); return ok; }
 
 void sendPage() {
   if (web.client().localIP() != WiFi.softAPIP()) return answer(404, "text/plain", "");
+  usedAt = millis();
   web.sendHeader("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
   web.sendHeader("Referrer-Policy", "no-referrer");
   web.sendHeader("X-Content-Type-Options", "nosniff");
@@ -204,6 +206,7 @@ void sendForget() {                    // a phone can remove itself
 // Home Wi-Fi. The password goes in but never comes out.
 void sendHome() {
   if (!here() || phone() < 0) return answer(401, "text/plain", "not paired");
+  if (web.hasArg("look")) usedAt = millis();                                       // somebody is choosing a network
   static const char* names[] = { "off", "joining", "joined", "password", "missing", "failed", "address", "weak", "security" };
   String n = Home::name();
   n.replace("\\", "\\\\");
@@ -256,9 +259,14 @@ void hotspot() {
   uint32_t now = millis();
   if (joined && !joinedBefore && up) { asked = true; askedAt = usedAt = now; }                    // joined from the page, which is still open
   joinedBefore = joined;
-  if (asked && (now - askedAt > 20 * 60000 || (now - askedAt > 180000 && now - usedAt > 60000))) asked = false;
+  if (asked && ((int32_t)(now - askedAt) > 20 * 60000 || ((int32_t)(now - askedAt) > 180000 && (int32_t)(now - usedAt) > 120000))) asked = false;
   bool want = !joined || asked;
   Away::pause(joined && want);
+  if (want && up && closing) {                                                                   // wanted again before it was quite closed
+    if (serving) return;
+    WiFi.softAPdisconnect(true);
+    up = false;
+  }
   if (want == up) return;
   if (want) {
     if (joined && !Away::resting()) return;
@@ -350,8 +358,11 @@ String Phones::wifiCode() {
   asked = true;
   return "WIFI:T:WPA;S:" + ssid + ";P:" + password + ";;";
 }
+bool Phones::open() { return asked; }
+void Phones::close() { asked = false; }
 String Phones::openPairing() {
   String c = randomHex();
+  askedAt = usedAt = millis();
   Guard g;
   strcpy(pairCode, c.c_str());
   pairAt = millis();
@@ -361,4 +372,4 @@ void Phones::closePairing() { Guard g; pairCode[0] = 0; }
 bool Phones::takePaired() { Guard g; bool p = paired; paired = false; return p; }
 int Phones::connected() { return WiFi.softAPgetStationNum(); }
 int Phones::count() { return keyCount; }
-void Phones::forgetAll() { { Guard g; saidJson = ""; saidNew = false; } store.clear(); Home::leave(true); }
+void Phones::forgetAll() { { Guard g; saidJson = ""; saidNew = false; keyCount = 0; } store.clear(); Home::leave(true); }

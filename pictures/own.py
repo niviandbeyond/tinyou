@@ -15,6 +15,6 @@ def pictures():
     s = open(os.path.join(HERE, '../board/Tinyou/assets.c'), encoding='utf-8').read()
     return ''.join(sorted({chr(int(c, 16)) for c in re.findall(r'"icon-([0-9a-f]{4,5})"', s)}))
 def talking(T):
-    """What the pages need to know: say = from the desk [icon, words, answers], act = from the phone [icon, label]."""
+    """What the pages need to know: say = from the desk [icon, words, answers], act = from the phone [icon, label, 1 for a hard moment], after = what fits as an answer to it."""
     say = {k: [v['icon'], v['say'].replace('\n', ' '), v['answers']] for k, v in T['replies'].items()}; say['text'] = ['💬', 'Message', ['love', 'hug', 'kiss']]
-    return dict(say=say, act={k: [v['icon'], v['label']] for k, v in T['answers'].items()})
+    return dict(say=say, act={k: [v['icon'], v['label']] + [1] * bool(v.get('low')) for k, v in T['answers'].items()}, after=T['after'])

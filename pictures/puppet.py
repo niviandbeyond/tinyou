@@ -415,7 +415,7 @@ def pill(im, words):
     for a, c in ((2.5, (204, 156, 112)), (0, (255, 250, 240))): d.rounded_rectangle([20 * S, (100 + a) * S, 88 * S, (126 + a) * S], 13 * S, fill=c)
     d.text((54 * S, 113 * S), words, font=font(14), fill=(176, 58, 38), anchor='mm')
 TILES = {'say-' + k: ('tile', v['icon'], v['say']) for k, v in TALK['replies'].items() if k != 'heart'}
-TILES.update({'say-heart': ('spot', '❤️'), 'say-talk': ('spot', '💬'), 'say-more': ('pill', 'More'), 'say-aim': ('spot', '🎯')})
+TILES.update({'say-heart': ('spot', '❤️'), 'say-talk': ('spot', '💬'), 'say-more': ('pill', 'More'), 'say-write': ('pill', 'Write'), 'say-aim': ('spot', '🎯')})
 def icon(im, c, size=28):                                # for the menu, on the colour of its cards (CREAM in pack.py)
     ImageDraw.Draw(im).rectangle([0, 0, W * S, H * S], fill=(255, 250, 240)); emoji(im, c, 20, 20, size)
 def portrait(im):                                        # her face, in the corner of the menu

@@ -18,11 +18,11 @@ bool joined();                                           // AWS knows the board;
 void pause(bool yes);                                    // closes the line for a while. The board has no memory for it and the hotspot together
 bool resting();                                          // paused, and the line is closed
 String page();                                           // the address of the phone page, "" before joining
-bool take(Message& m, int64_t& sent, bool& helper);      // the next message; sent = seconds since 1970, UTC; helper = it came from the helper
+// The helper is his own second voice: a Discord bot. What comes from it went to every phone already, as from him; here it is only written down.
+bool take(Message& m, int64_t& sent, bool& mine);        // the next message; sent = seconds since 1970, UTC; mine = he said it, through the helper
 static const int TEXT = 100;                             // letters in a typed reply
-void said(const char* id, const char* text = "", bool helper = false, const char* but = "");      // a reply, to every phone; text for the id "text". Waits here when there is no internet
+void said(const char* id, const char* text = "", const char* but = "");      // a reply, to every phone; text for the id "text". Waits here when there is no internet
                                                          // but = the phone that knows already. "due" and "done" are about the calendar and go to the helper too
-                                                         // helper = the helper may know too, because it asked. Of typed words it learns only that there are some
 String openPairing(bool helper = false);                 // text for the code on the screen; one phone, three minutes. A new helper takes the place of the old one
 void closePairing();                                     // only a phone's: no page on the screen belongs to a helper
 bool takePaired();                                       // true once after a phone was added

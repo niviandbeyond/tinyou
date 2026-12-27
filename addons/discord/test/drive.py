@@ -13,15 +13,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import tinyou_discord  # noqa: E402
 import tinyou_link  # noqa: E402
 
-tinyou_link.SOON, tinyou_link.QUIET, tinyou_link.GRACE = .1, .5, .4
+tinyou_link.SOON, tinyou_link.QUIET, tinyou_link.GRACE, tinyou_link.PATIENCE = .1, .5, .4, 2
 say = lambda what, **more: print(json.dumps({"what": what, **more}, ensure_ascii=False), flush=True)  # noqa: E731
 labels = lambda view: [c.item.custom_id.split(":")[1] for c in view.children] if view else []  # noqa: E731
-OWNER, PARTNER, STRANGER = 1, 2, 3
+OWNER, tinyou_discord.PER_MINUTE = 1, 60
 
 
 class Room:
+    name, sees = "tinyou", {}
     def __init__(self, id): self.id = id
-    async def send(self, text, view=None, nonce=None): say("posted", room=self.id, text=text, buttons=labels(view))
+    overwrites = property(lambda self: self.sees)
+    def overwrites_for(self, who): return next(p for o, p in self.sees.items() if o.id == who.id)
+    async def send(self, text, view=None, nonce=None, allowed_mentions=None): say("posted", room=self.id, text=text, buttons=labels(view), pings=[o.id for o in allowed_mentions.users or []] if allowed_mentions else [])
 
 
 class Who:
@@ -36,6 +39,7 @@ class Guild:
     async def create_text_channel(self, name, topic, reason, overwrites):
         say("room", name=name, sees=sorted(k.id for k, v in overwrites.items() if v.view_channel), hidden=sorted(k.id for k, v in overwrites.items() if v.view_channel is False))
         self.rooms.append(Room(77))
+        self.rooms[-1].sees = overwrites
         return self.rooms[-1]
 
 
@@ -70,14 +74,13 @@ async def main():
             if d["do"] == "press":
                 await t.press(it, d["act"])
             elif d["do"] == "facts":
-                say("facts", linked=bool(t.link and t.link.linked), online=t.link.online, awake=t.link.data["awake"], waiting=t.link.waiting)
+                say("facts", linked=bool(t.link and t.link.linked), online=t.link.online, awake=t.link.data["awake"], waiting=t.link.waiting, relays=t.link.data["relays"])
             elif d["do"] == "ping":
                 t.link.pinged = 0
                 t.link.wake.set()
             elif d["do"] == "choose":
                 say("choices", list=[c.value for c in await tree.get_command("tinyou").get_command("send")._params["what"].autocomplete(it, d["typed"])])
             else:
-                person = d.get("person")
-                args = {"setup": [Who(person) if person else None], "send": [d.get("text")], "note": [d.get("text")]}.get(d["do"], [])
+                args = {"send": [d.get("text")], "note": [d.get("text")]}.get(d["do"], [])
                 await tree.get_command("tinyou").get_command(d["do"]).callback(it, *args)
 asyncio.run(main())
