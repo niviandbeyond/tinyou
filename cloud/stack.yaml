@@ -136,7 +136,7 @@ Resources:
         Actions: [{ Lambda: { FunctionArn: !GetAtt PostDesk.Arn } }]
   PostFromBoard:
     Type: AWS::Lambda::Permission
-    Properties: { FunctionName: !Ref PostDesk, Action: lambda:InvokeFunction, Principal: iot.amazonaws.com, SourceAccount: !Ref AWS::AccountId, SourceArn: !GetAtt FromBoard.Arn }
+    Properties: { FunctionName: !Ref PostDesk, Action: lambda:InvokeFunction, Principal: iot.amazonaws.com, SourceAccount: !Ref AWS::AccountId, SourceArn: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:rule/${FromBoard}' }      # the same as its Arn, but an update need not read the rule for it
   SetupRole:
     Type: AWS::IAM::Role
     Properties:
