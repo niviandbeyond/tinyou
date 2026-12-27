@@ -121,6 +121,16 @@ From then on: change something in `cloud/`, run `python3 build.py tinyou-aws.yam
 
 The board's own program is not updated this way. It is loaded over USB.
 
+### Lost, sold or given away
+
+**You are giving the board away.** Removing the phones on the screen is not enough, because old data can stay in the memory until it is overwritten. Erase everything over the cable: `esptool --chip esp32 erase-flash`. Then, if you will not use Tinyou again, delete the stack in CloudFormation.
+
+**The board was lost or stolen.** Do these three, in this order:
+
+1. In AWS, open **IoT Core**, **Security**, **Certificates**, and deactivate the certificate of the board. From then on it gets no messages. A new board code alone does not do this: the old certificate goes only when another board joins.
+2. Change your Wi-Fi password.
+3. If Spotify was on, remove the app on your Spotify account page, under **Manage apps**. When you have a new board, add each phone again with a new code.
+
 ## 8. Your own figure and add-ons
 
 This part needs a computer with a command line. The commands are for Linux and macOS; on Windows, use WSL to build and then load the board from Windows.

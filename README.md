@@ -57,7 +57,11 @@ Know the limits:
 
 - **The code on the screen is the key.** If somebody photographed it, remove that phone on the board and add it again.
 - **The phone trusts the page.** Whoever controls the AWS account could change it, so protect that account with MFA.
-- **Keys are stored unlocked on the board and the phone.** Someone who takes the board can read them.
+- **Keys are stored unlocked on the board and the phone.** Someone who holds the board can copy its memory over USB, or load other software. They get your home Wi-Fi password, the recent messages and plans kept on it, and the keys to act as the board and as each phone. [What to do when a board is lost, sold or given away](docs/guide.md#lost-sold-or-given-away).
+- **Your own build holds what you put in it**: the names, the drawings and the Spotify client ID. Anybody can take them out of the `.bin` and the AWS file, so do not share those two. The ready-made files hold only the sample.
+- **The ready-made file is not signed**, and the board takes any software that comes over the cable. If you would rather trust only what you can read, build it yourself.
+- **Nothing caps the AWS bill if somebody floods your address.** Strangers cannot get in or store anything, but each try is a paid call. Set the budget alert, and delete the stack if it ever happens.
+- AWS cannot read or change a message, but it can hold one back and deliver it later.
 - Anybody with the page's address can see the list of ready-made messages, but no names, pictures or messages. Waiting messages are given out for 14 days at most; AWS erases them up to a few days after that.
 - Spotify and Discord see more than AWS does. What exactly is on [their pages](addons/README.md), and both are off unless you turn them on.
 - The roles can change any IoT certificate in the account. Use an account without other IoT devices.
