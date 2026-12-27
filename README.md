@@ -10,9 +10,7 @@ It runs on an ESP32 board with a 2.8 inch touch screen. The phone needs no app f
 
 > **Early version.** This version passes its tests on a computer, but has not been tried on a real board yet. An earlier one runs on an E32R28T. If something goes wrong, please [open an issue](https://github.com/niviandbeyond/tinyou/issues) and say which board you have.
 
-![Animation: how a message travels between the phone, AWS and the desk screen, and how Discord and Spotify join in](docs/how-it-talks.gif)
-
-*The Discord steps show the coming version. What works today is on the [Discord page](addons/discord/README.md).*
+![Animation: how a message travels between the phone, AWS and the desk screen, and how Spotify joins in](docs/how-it-talks.gif)
 
 ![How Tinyou works](docs/how-it-works.svg)
 
